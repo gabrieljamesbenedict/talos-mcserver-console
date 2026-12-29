@@ -862,12 +862,15 @@ async function main() {
 
   let lanApp: ReturnType<typeof buildServer> | null = null;
   let discovery: DiscoveryResponder | null = null;
+  const httpHost = config.lanEnabled ? '0.0.0.0' : '127.0.0.1';
+  lanApp = buildServer(ctx, { isLocal: false });
+  wsHub.attachToServer(lanApp.server, false);
+  await lanApp.listen({ host: httpHost, port: config.lanPort });
   if (config.lanEnabled) {
-    lanApp = buildServer(ctx, { isLocal: false });
-    wsHub.attachToServer(lanApp.server, false);
-    await lanApp.listen({ host: '0.0.0.0', port: config.lanPort });
     discovery = startDiscoveryResponder({ lanPort: config.lanPort, version: CORE_VERSION });
-    lanApp.log.info({ host: '0.0.0.0', port: config.lanPort }, 'talos-core LAN TCP listener enabled');
+    lanApp.log.info({ host: httpHost, port: config.lanPort }, 'talos-core LAN TCP listener enabled');
+  } else {
+    lanApp.log.info({ host: httpHost, port: config.lanPort }, 'talos-core loopback TCP listener enabled (LAN off)');
   }
 
   localApp.log.info(
