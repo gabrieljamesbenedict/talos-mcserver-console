@@ -189,7 +189,7 @@ export class TalosClient {
     return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`);
   }
   writeFile(id: string, filePath: string, content: string): Promise<{ ok: boolean }> {
-    return this.request('PUT', `/api/v1/servers/${encodeURIComponent(id)}/file`, { path: filePath, content });
+    return this.request('PUT', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`, { path: filePath, content });
   }
   deleteFile(id: string, filePath: string): Promise<void> {
     return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`);

@@ -227,7 +227,10 @@ async function installForge(
 
   onProgress?.({ phase: 'installing', message: `Running Forge ${fullVer} installer` });
   const javaExe = getJavaExecutable();
-  await execFileAsync(javaExe, ['-jar', installerPath, '--installServer'], { cwd: serverDir });
+  await execFileAsync(javaExe, ['-jar', installerPath, '--installServer'], {
+    cwd: serverDir,
+    maxBuffer: 50 * 1024 * 1024,
+  });
   try { fs.rmSync(installerPath, { force: true }); } catch { /* ignore */ }
 
   return { loader: 'forge', mcVersion, loaderVersion: forgeVersion };
@@ -263,7 +266,10 @@ async function installNeoForge(
 
   onProgress?.({ phase: 'installing', message: `Running NeoForge ${nfVersion} installer` });
   const javaExe = getJavaExecutable();
-  await execFileAsync(javaExe, ['-jar', installerPath, '--installServer'], { cwd: serverDir });
+  await execFileAsync(javaExe, ['-jar', installerPath, '--installServer'], {
+    cwd: serverDir,
+    maxBuffer: 50 * 1024 * 1024,
+  });
   try { fs.rmSync(installerPath, { force: true }); } catch { /* ignore */ }
 
   return { loader: 'neoforge', mcVersion, loaderVersion: nfVersion };

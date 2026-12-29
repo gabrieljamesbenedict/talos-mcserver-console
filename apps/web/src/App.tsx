@@ -14,6 +14,10 @@ import type {
   SupportedLoader,
 } from '@talos/sdk';
 import { useTalos } from './context/TalosContext';
+import { useToast } from './context/ToastContext';
+import { PlayersPanel } from './components/PlayersPanel';
+import { FilesPanel } from './components/FilesPanel';
+import { PropertiesPanel } from './components/PropertiesPanel';
 
 function StatusBadge({ state }: { state: string }) {
   const cls =
@@ -29,6 +33,7 @@ function StatusBadge({ state }: { state: string }) {
 
 function PairPage() {
   const { connect, useLocal, isDesktop } = useTalos();
+  const { toast } = useToast();
   const navigate = useNavigate();
   const defaultHostUrl =
     isDesktop || window.location.port === '5173'
@@ -49,9 +54,16 @@ function PairPage() {
     try {
       const results = await window.talosDesktop.discoverCores(1500);
       setDiscovered(results);
-      if (results.length === 0) setError('No Talos cores found on local network.');
+      if (results.length === 0) {
+        setError('No Talos cores found on local network.');
+        toast('No Talos cores found on local network.', 'warn');
+      } else {
+        toast(`Found ${results.length} Talos core(s) on LAN`, 'success');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast(msg, 'error');
     } finally {
       setScanning(false);
     }
@@ -72,9 +84,12 @@ function PairPage() {
         throw new Error(data.error?.message ?? `Pairing failed (HTTP ${res.status})`);
       }
       connect(url, data.token, data.deviceId);
+      toast('Paired and connected to Talos core', 'success');
       navigate('/');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -140,6 +155,7 @@ function PairPage() {
 
 function DashboardPage() {
   const { client } = useTalos();
+  const { toast } = useToast();
   const [servers, setServers] = useState<ServerSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,7 +165,9 @@ function DashboardPage() {
       setServers(res.servers);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast(`Failed to load servers: ${msg}`, 'error');
     }
   };
 
@@ -157,12 +175,15 @@ function DashboardPage() {
     void load();
   }, [client]);
 
-  const handlePower = async (id: string, action: 'start' | 'stop' | 'restart') => {
+  const handlePower = async (id: string, name: string, action: 'start' | 'stop' | 'restart') => {
     try {
       await client.power(id, action);
+      toast(`Sent ${action} to ${name}`, 'success');
       void load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast(`Failed to ${action} ${name}: ${msg}`, 'error');
     }
   };
 
@@ -192,11 +213,11 @@ function DashboardPage() {
                 <Link className="btn" to={`/servers/${s.id}`}>Console</Link>
                 {s.state === 'running' ? (
                   <>
-                    <button className="btn" onClick={() => void handlePower(s.id, 'restart')}>Restart</button>
-                    <button className="btn btn-danger" onClick={() => void handlePower(s.id, 'stop')}>Stop</button>
+                    <button className="btn" onClick={() => void handlePower(s.id, s.name, 'restart')}>Restart</button>
+                    <button className="btn btn-danger" onClick={() => void handlePower(s.id, s.name, 'stop')}>Stop</button>
                   </>
                 ) : (
-                  <button className="btn btn-success" onClick={() => void handlePower(s.id, 'start')}>Start</button>
+                  <button className="btn btn-success" onClick={() => void handlePower(s.id, s.name, 'start')}>Start</button>
                 )}
               </div>
             </div>
@@ -209,6 +230,7 @@ function DashboardPage() {
 
 function CreateServerPage() {
   const { client, isDesktop } = useTalos();
+  const { toast } = useToast();
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [loader, setLoader] = useState<SupportedLoader>('paper');
@@ -224,9 +246,12 @@ function CreateServerPage() {
     setError(null);
     try {
       const created = await client.createServer({ name, loader, mcVersion, port, ramMaxMb, acceptEula });
+      toast(`Created "${created.name}" — downloading ${loader} ${mcVersion}…`, 'info');
       navigate(`/servers/${created.id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast(`Failed to create server: ${msg}`, 'error');
     }
   };
 
@@ -236,9 +261,12 @@ function CreateServerPage() {
       const dir = isDesktop && window.talosDesktop ? await window.talosDesktop.pickDirectory() : importDir;
       if (!dir) return;
       const imported = await client.importServer({ name: name || 'Imported Server', directory: dir });
+      toast(`Imported "${imported.name}"`, 'success');
       navigate(`/servers/${imported.id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast(`Failed to import server: ${msg}`, 'error');
     }
   };
 
@@ -308,6 +336,7 @@ function ServerWorkspace() {
   const { id, tab: rawTab } = useParams<{ id: string; tab?: string }>();
   const navigate = useNavigate();
   const { client, wsClient } = useTalos();
+  const { toast } = useToast();
   const [server, setServer] = useState<ServerDetail | null>(null);
   const [deleteFiles, setDeleteFiles] = useState(false);
   const validTabs = ['dashboard', 'console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
@@ -348,9 +377,21 @@ function ServerWorkspace() {
         setLogs((prev) => [...prev.slice(-1499), msg.line!]);
       }
       if (msg.type === 'server.state') {
-        const nextState = (msg.payload as { state?: string } | undefined)?.state ?? (msg as { state?: string }).state;
+        const payload = msg.payload as { state?: string; reason?: string } | undefined;
+        const nextState = payload?.state ?? (msg as { state?: string }).state;
         if (nextState) {
           setServer((prev) => (prev ? { ...prev, state: nextState as ServerDetail['state'] } : prev));
+          if (payload?.reason === 'install_complete') {
+            toast('Server loader installed and ready', 'success');
+          } else if (payload?.reason === 'install_failed') {
+            toast('Server loader installation failed', 'error');
+          }
+        }
+      }
+      if (msg.type === 'server.install') {
+        const payload = msg.payload as { phase?: string; message?: string } | undefined;
+        if (payload?.phase === 'error' && payload.message) {
+          toast(`Install error: ${payload.message}`, 'error');
         }
       }
     });
@@ -397,8 +438,22 @@ function ServerWorkspace() {
   const sendCommand = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cmd.trim()) return;
-    await client.sendCommand(id, cmd.trim());
-    setCmd('');
+    try {
+      await client.sendCommand(id, cmd.trim());
+      setCmd('');
+    } catch (err) {
+      toast(`Command failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
+
+  const handlePower = async (action: 'start' | 'stop' | 'restart' | 'kill') => {
+    try {
+      await client.power(id, action);
+      toast(`Sent ${action} to ${server.name}`, 'success');
+      await refresh();
+    } catch (err) {
+      toast(`Failed to ${action}: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
   };
 
   return (
@@ -416,10 +471,10 @@ function ServerWorkspace() {
           <span style={{ color: 'var(--text-muted)' }}>PORT {server.port}</span>
         </div>
         <div className="ribbon-actions">
-          <button className="btn btn-success" onClick={() => void client.power(id, 'start').then(refresh)}>Start</button>
-          <button className="btn" onClick={() => void client.power(id, 'restart').then(refresh)}>Restart</button>
-          <button className="btn" onClick={() => void client.power(id, 'stop').then(refresh)}>Stop</button>
-          <button className="btn btn-danger" onClick={() => void client.power(id, 'kill').then(refresh)}>Kill</button>
+          <button className="btn btn-success" onClick={() => void handlePower('start')}>Start</button>
+          <button className="btn" onClick={() => void handlePower('restart')}>Restart</button>
+          <button className="btn" onClick={() => void handlePower('stop')}>Stop</button>
+          <button className="btn btn-danger" onClick={() => void handlePower('kill')}>Kill</button>
         </div>
       </div>
 
@@ -467,18 +522,25 @@ function ServerWorkspace() {
         </div>
       )}
 
-      {tab === 'players' && (
-        <div className="card" style={{ color: 'var(--text-muted)' }}>
-          Players & moderation panel connected to <code>/api/v1/servers/{id}/players</code>.
-        </div>
-      )}
+      {tab === 'players' && <PlayersPanel serverId={id} />}
 
       {tab === 'mods' && (
         <div style={{ display: 'grid', gap: 12 }}>
           <div className="card">
             <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
               <input className="input" value={modQuery} onChange={(e) => setModQuery(e.target.value)} placeholder="Search Modrinth…" />
-              <button className="btn btn-primary" onClick={() => void client.searchModrinth(modQuery, { loader: server.loader, mcVersion: server.mcVersion }).then((r) => setModResults(r.hits))}>
+              <button
+                className="btn btn-primary"
+                onClick={async () => {
+                  try {
+                    const r = await client.searchModrinth(modQuery, { loader: server.loader, mcVersion: server.mcVersion });
+                    setModResults(r.hits);
+                    if (r.hits.length === 0) toast('No Modrinth results found', 'info');
+                  } catch (err) {
+                    toast(`Modrinth search failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                  }
+                }}
+              >
                 Search
               </button>
             </div>
@@ -502,8 +564,36 @@ function ServerWorkspace() {
                     <td>{m.filename}</td>
                     <td>{m.enabled ? 'enabled' : 'disabled'}</td>
                     <td style={{ display: 'flex', gap: 6 }}>
-                      <button className="btn" onClick={() => void client.toggleMod(id, m.filename).then(() => client.listInstalledMods(id).then((r) => setMods(r.mods)))}>Toggle</button>
-                      <button className="btn btn-danger" onClick={() => void client.deleteMod(id, m.filename).then(() => client.listInstalledMods(id).then((r) => setMods(r.mods)))}>Delete</button>
+                      <button
+                        className="btn"
+                        onClick={async () => {
+                          try {
+                            await client.toggleMod(id, m.filename);
+                            const r = await client.listInstalledMods(id);
+                            setMods(r.mods);
+                            toast(`${m.enabled ? 'Disabled' : 'Enabled'} ${m.filename}`, 'success');
+                          } catch (err) {
+                            toast(`Toggle failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                          }
+                        }}
+                      >
+                        Toggle
+                      </button>
+                      <button
+                        className="btn btn-danger"
+                        onClick={async () => {
+                          try {
+                            await client.deleteMod(id, m.filename);
+                            const r = await client.listInstalledMods(id);
+                            setMods(r.mods);
+                            toast(`Deleted ${m.filename}`, 'success');
+                          } catch (err) {
+                            toast(`Delete failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                          }
+                        }}
+                      >
+                        Delete
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -513,23 +603,24 @@ function ServerWorkspace() {
         </div>
       )}
 
-      {tab === 'files' && (
-        <div className="card">
-          <table className="table">
-            <thead><tr><th>Name</th><th>Type</th></tr></thead>
-            <tbody>
-              {files.map((f) => (
-                <tr key={f.path}><td>{f.name}</td><td>{f.isDirectory ? 'dir' : 'file'}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {tab === 'files' && <FilesPanel serverId={id} />}
 
       {tab === 'backups' && (
         <div className="card">
           <div style={{ marginBottom: 10 }}>
-            <button className="btn btn-primary" onClick={() => void client.createBackup(id, 'manual').then(() => client.listBackups(id).then((r) => setBackups(r.backups)))}>
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                try {
+                  await client.createBackup(id, 'manual');
+                  const r = await client.listBackups(id);
+                  setBackups(r.backups);
+                  toast('Backup created', 'success');
+                } catch (err) {
+                  toast(`Backup failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                }
+              }}
+            >
               + Create Backup
             </button>
           </div>
@@ -542,8 +633,34 @@ function ServerWorkspace() {
                   <td>{b.label ?? '—'}</td>
                   <td>{(b.size_bytes / (1024 * 1024)).toFixed(2)} MB</td>
                   <td style={{ display: 'flex', gap: 6 }}>
-                    <button className="btn" onClick={() => void client.restoreBackup(id, b.id)}>Restore</button>
-                    <button className="btn btn-danger" onClick={() => void client.deleteBackup(id, b.id).then(() => client.listBackups(id).then((r) => setBackups(r.backups)))}>Delete</button>
+                    <button
+                      className="btn"
+                      onClick={async () => {
+                        try {
+                          await client.restoreBackup(id, b.id);
+                          toast(`Restored backup ${b.id}`, 'success');
+                        } catch (err) {
+                          toast(`Restore failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                        }
+                      }}
+                    >
+                      Restore
+                    </button>
+                    <button
+                      className="btn btn-danger"
+                      onClick={async () => {
+                        try {
+                          await client.deleteBackup(id, b.id);
+                          const r = await client.listBackups(id);
+                          setBackups(r.backups);
+                          toast(`Deleted backup ${b.id}`, 'success');
+                        } catch (err) {
+                          toast(`Delete backup failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                        }
+                      }}
+                    >
+                      Delete
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -562,7 +679,19 @@ function ServerWorkspace() {
               <option value="start">start</option>
               <option value="stop">stop</option>
             </select>
-            <button className="btn btn-primary" onClick={() => void client.createSchedule(id, { cron, action: schedAction }).then(() => client.listSchedules(id).then((r) => setSchedules(r.schedules)))}>
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                try {
+                  await client.createSchedule(id, { cron, action: schedAction });
+                  const r = await client.listSchedules(id);
+                  setSchedules(r.schedules);
+                  toast(`Scheduled ${schedAction} (${cron})`, 'success');
+                } catch (err) {
+                  toast(`Schedule failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                }
+              }}
+            >
               Add Schedule
             </button>
           </div>
@@ -574,7 +703,21 @@ function ServerWorkspace() {
                   <td>{s.cron}</td>
                   <td>{s.action}</td>
                   <td>
-                    <button className="btn btn-danger" onClick={() => void client.deleteSchedule(id, s.id).then(() => client.listSchedules(id).then((r) => setSchedules(r.schedules)))}>Delete</button>
+                    <button
+                      className="btn btn-danger"
+                      onClick={async () => {
+                        try {
+                          await client.deleteSchedule(id, s.id);
+                          const r = await client.listSchedules(id);
+                          setSchedules(r.schedules);
+                          toast('Schedule deleted', 'success');
+                        } catch (err) {
+                          toast(`Delete schedule failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                        }
+                      }}
+                    >
+                      Delete
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -584,11 +727,12 @@ function ServerWorkspace() {
       )}
 
       {tab === 'settings' && (
-        <div style={{ display: 'grid', gap: 16, maxWidth: 640 }}>
+        <div style={{ display: 'grid', gap: 16, maxWidth: 760 }}>
           <div className="card">
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>DIRECTORY</div>
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{server.directory}</code>
           </div>
+          <PropertiesPanel serverId={id} />
           <div className="card" style={{ borderColor: 'var(--status-danger-border)' }}>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 13, color: 'var(--status-danger-text)', marginBottom: 8 }}>
               DANGER ZONE
@@ -601,8 +745,13 @@ function ServerWorkspace() {
               className="btn btn-danger"
               onClick={async () => {
                 if (!window.confirm(`Delete "${server.name}"${deleteFiles ? ' AND all its files on disk' : ''}?`)) return;
-                await client.deleteServer(id, deleteFiles);
-                navigate('/');
+                try {
+                  await client.deleteServer(id, deleteFiles);
+                  toast(`Deleted "${server.name}"`, 'success');
+                  navigate('/');
+                } catch (err) {
+                  toast(`Delete server failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                }
               }}
             >
               Delete Server
@@ -616,13 +765,18 @@ function ServerWorkspace() {
 
 function SettingsPage() {
   const { client, disconnect, isDesktop, deviceId } = useTalos();
+  const { toast } = useToast();
   const [config, setConfig] = useState<CoreConfig | null>(null);
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
 
   const load = async () => {
-    const [cfg, dev] = await Promise.all([client.getConfig(), client.listDevices()]);
-    setConfig(cfg);
-    setDevices(dev.devices ?? []);
+    try {
+      const [cfg, dev] = await Promise.all([client.getConfig(), client.listDevices()]);
+      setConfig(cfg);
+      setDevices(dev.devices ?? []);
+    } catch (err) {
+      toast(`Failed to load settings: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
   };
 
   useEffect(() => {
@@ -638,7 +792,19 @@ function SettingsPage() {
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
               LAN listener: {config.lanEnabled ? `ON (port ${config.lanPort})` : 'OFF'}
             </span>
-            <button className="btn btn-primary" onClick={() => void client.updateConfig({ lanEnabled: !config.lanEnabled }).then(load)}>
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                try {
+                  const next = !config.lanEnabled;
+                  await client.updateConfig({ lanEnabled: next });
+                  await load();
+                  toast(`LAN listener ${next ? 'enabled' : 'disabled'}`, 'success');
+                } catch (err) {
+                  toast(`Failed to toggle LAN: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                }
+              }}
+            >
               Toggle LAN
             </button>
           </div>
@@ -663,7 +829,20 @@ function SettingsPage() {
                   <td style={{ color: 'var(--text-muted)' }}>{d.id}</td>
                   <td>{d.role}</td>
                   <td>
-                    <button className="btn btn-danger" onClick={() => void client.revokeDevice(d.id).then(load)}>Revoke</button>
+                    <button
+                      className="btn btn-danger"
+                      onClick={async () => {
+                        try {
+                          await client.revokeDevice(d.id);
+                          await load();
+                          toast(`Revoked device "${d.name || d.id}"`, 'success');
+                        } catch (err) {
+                          toast(`Revoke failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                        }
+                      }}
+                    >
+                      Revoke
+                    </button>
                   </td>
                 </tr>
               );
@@ -674,7 +853,15 @@ function SettingsPage() {
 
       {!isDesktop && (
         <div>
-          <button className="btn btn-danger" onClick={disconnect}>Disconnect / Unpair</button>
+          <button
+            className="btn btn-danger"
+            onClick={() => {
+              disconnect();
+              toast('Disconnected from Talos core', 'info');
+            }}
+          >
+            Disconnect / Unpair
+          </button>
         </div>
       )}
     </div>
