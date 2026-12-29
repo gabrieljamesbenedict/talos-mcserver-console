@@ -255,7 +255,7 @@ paths:
       tags: [Servers]
       operationId: listServers
       summary: List all configured Minecraft server instances
-      x-required-role: friend
+      x-required-role: player
       responses:
         "200":
           description: Server list
@@ -325,7 +325,7 @@ paths:
       tags: [Servers]
       operationId: getServer
       summary: Get full details for a server instance
-      x-required-role: friend
+      x-required-role: player
       responses:
         "200":
           description: Server details
@@ -384,9 +384,9 @@ paths:
       operationId: sendPowerAction
       summary: Start, stop, restart, force kill, or wake a server
       description: >
-        Role `friend` is permitted only for `start` or `wake` when the server is
+        Role `player` is permitted only for `start` or `wake` when the server is
         in `stopped` or `sleeping` state. `moderator` and `admin` may invoke all actions.
-      x-required-role: friend
+      x-required-role: player
       requestBody:
         required: true
         content:
@@ -886,7 +886,7 @@ paths:
       tags: [Players]
       operationId: getServerPlayers
       summary: Get online players and summary counts for whitelist, ops, and bans
-      x-required-role: friend
+      x-required-role: player
       responses:
         "200":
           description: Player overview
@@ -1391,7 +1391,7 @@ components:
   schemas:
     Role:
       type: string
-      enum: [admin, moderator, friend]
+      enum: [admin, moderator, player]
 
     ServerState:
       type: string
