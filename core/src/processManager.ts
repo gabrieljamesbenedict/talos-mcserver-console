@@ -272,6 +272,31 @@ export class ProcessManager {
     return preferred ?? files[0] ?? null;
   }
 
+  private findModLoaderArgFile(dir: string): string | null {
+    const argFileName = process.platform === 'win32' ? 'win_args.txt' : 'unix_args.txt';
+    const baseDirs = [
+      path.join('libraries', 'net', 'neoforged', 'neoforge'),
+      path.join('libraries', 'net', 'minecraftforge', 'forge'),
+    ];
+    for (const relBase of baseDirs) {
+      const fullBase = path.join(dir, relBase);
+      if (!fs.existsSync(fullBase)) continue;
+      let versions: string[];
+      try {
+        versions = fs.readdirSync(fullBase).sort().reverse();
+      } catch {
+        continue;
+      }
+      for (const ver of versions) {
+        const candidate = path.join(relBase, ver, argFileName);
+        if (fs.existsSync(path.join(dir, candidate))) {
+          return candidate.replace(/\\/g, '/');
+        }
+      }
+    }
+    return null;
+  }
+
   async power(
     serverId: string,
     action: 'start' | 'stop' | 'restart' | 'kill' | 'wake',
@@ -305,13 +330,23 @@ export class ProcessManager {
           return { ok: false, status: 409, code: 'PORT_IN_USE', message: `Port ${row.port} is already in use` };
         }
 
-        const jar = this.findServerJar(row.directory);
-        if (!jar) {
-          return { ok: false, status: 409, code: 'MISSING_SERVER_JAR', message: `No server JAR found in ${row.directory}` };
+        const argFile = this.findModLoaderArgFile(row.directory);
+        const jar = argFile ? null : this.findServerJar(row.directory);
+        if (!argFile && !jar) {
+          return { ok: false, status: 409, code: 'MISSING_SERVER_JAR', message: `No server JAR or Forge/NeoForge argfile found in ${row.directory}` };
         }
 
         const javaExe = row.java_path || (process.platform === 'win32' ? 'java.exe' : 'java');
-        const args = [`-Xms${row.ram_min_mb}M`, `-Xmx${row.ram_max_mb}M`, '-jar', jar, 'nogui'];
+        const hasUserJvmArgs = fs.existsSync(path.join(row.directory, 'user_jvm_args.txt'));
+        const args = argFile
+          ? [
+              `-Xms${row.ram_min_mb}M`,
+              `-Xmx${row.ram_max_mb}M`,
+              ...(hasUserJvmArgs ? ['@user_jvm_args.txt'] : []),
+              `@${argFile}`,
+              'nogui',
+            ]
+          : [`-Xms${row.ram_min_mb}M`, `-Xmx${row.ram_max_mb}M`, '-jar', jar!, 'nogui'];
 
         rt.stoppingIntentionally = false;
         rt.playersOnline.clear();
