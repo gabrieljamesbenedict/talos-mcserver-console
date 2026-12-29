@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
-import { TalosClient, TalosWsClient } from '@talos/sdk';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { TalosApiError, TalosClient, TalosWsClient } from '@talos/sdk';
 
 interface TalosContextValue {
   client: TalosClient;
@@ -67,6 +67,23 @@ export function TalosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const isAuthenticated = (isDesktop && mode === 'local') || Boolean(token);
+
+  // Validate stored remote token against core; clear it and bounce to /pair on 401/403.
+  useEffect(() => {
+    if ((isDesktop && mode === 'local') || !token) return;
+    let cancelled = false;
+    client.listServers().catch((err) => {
+      if (cancelled) return;
+      if (err instanceof TalosApiError && (err.status === 401 || err.status === 403)) {
+        localStorage.removeItem(STORAGE_TOKEN);
+        setToken(null);
+        wsClient?.disconnect();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDesktop, mode, token, client, wsClient]);
 
   return (
     <TalosContext.Provider value={{ client, wsClient, baseUrl, token, isDesktop, mode, isAuthenticated, connect, useLocal, disconnect }}>
