@@ -147,29 +147,32 @@ async function installPaper(
   mcVersion: string,
   onProgress?: (ev: LoaderProgressEvent) => void,
 ): Promise<InstallLoaderResult> {
-  onProgress?.({ phase: 'resolving', message: `Resolving Paper ${mcVersion} builds` });
-  const versionInfo = await fetchJson<{ builds: number[] }>(
-    `https://api.papermc.io/v2/projects/paper/versions/${encodeURIComponent(mcVersion)}`,
-  );
-  if (!versionInfo.builds?.length) {
+  onProgress?.({ phase: 'resolving', message: `Resolving Paper ${mcVersion} builds (Fill v3)` });
+  const builds = await fetchJson<
+    Array<{
+      id: number;
+      channel: string;
+      downloads?: { 'server:default'?: { name: string; url: string; checksums?: { sha256?: string } } };
+    }>
+  >(`https://fill.papermc.io/v3/projects/paper/versions/${encodeURIComponent(mcVersion)}/builds`);
+
+  if (!Array.isArray(builds) || builds.length === 0) {
     throw new Error(`No Paper builds found for Minecraft ${mcVersion}`);
   }
-  const latestBuild = versionInfo.builds[versionInfo.builds.length - 1];
-  const buildInfo = await fetchJson<{
-    downloads: { application: { name: string; sha256: string } };
-  }>(`https://api.papermc.io/v2/projects/paper/versions/${encodeURIComponent(mcVersion)}/builds/${latestBuild}`);
+  const chosen = builds.find((b) => b.channel === 'STABLE' && b.downloads?.['server:default']) ?? builds.find((b) => b.downloads?.['server:default']);
+  const dl = chosen?.downloads?.['server:default'];
+  if (!chosen || !dl) {
+    throw new Error(`No downloadable Paper server jar found for Minecraft ${mcVersion}`);
+  }
 
-  const app = buildInfo.downloads.application;
-  const url = `https://api.papermc.io/v2/projects/paper/versions/${encodeURIComponent(mcVersion)}/builds/${latestBuild}/downloads/${encodeURIComponent(app.name)}`;
   const jarPath = path.join(serverDir, 'server.jar');
-
-  onProgress?.({ phase: 'downloading', message: `Downloading Paper ${mcVersion} build ${latestBuild}`, percent: 0 });
-  await downloadFile(url, jarPath, {
-    expectedHash: app.sha256,
+  onProgress?.({ phase: 'downloading', message: `Downloading Paper ${mcVersion} build ${chosen.id}`, percent: 0 });
+  await downloadFile(dl.url, jarPath, {
+    expectedHash: dl.checksums?.sha256,
     hashAlgorithm: 'sha256',
-    onProgress: (percent) => onProgress?.({ phase: 'downloading', message: `Downloading Paper ${mcVersion} #${latestBuild}`, percent }),
+    onProgress: (percent) => onProgress?.({ phase: 'downloading', message: `Downloading Paper ${mcVersion} #${chosen.id}`, percent }),
   });
-  return { loader: 'paper', mcVersion, loaderVersion: String(latestBuild), jarPath };
+  return { loader: 'paper', mcVersion, loaderVersion: String(chosen.id), jarPath };
 }
 
 async function installFabric(
