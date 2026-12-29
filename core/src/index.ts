@@ -15,7 +15,14 @@ import { ProcessManager, type ServerRow } from './processManager.js';
 import { addPlayerEntry, getPlayerLists, removePlayerEntry, type PlayerListName } from './players.js';
 import { readServerProperties, writeServerProperties, type PropertyValue } from './properties.js';
 import { startTelemetrySampler } from './telemetry.js';
-import { WsHub } from './wsHub.js';
+import {
+  claimPairingPin,
+  createPairingSession,
+  listDevices,
+  revokeDevice,
+  updateDeviceRole,
+} from './auth.js';
+import { WsHub, type Role } from './wsHub.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
@@ -319,12 +326,49 @@ export function buildServer(ctx: CoreContext) {
     return reply.code(202).send({ ok: true });
   });
 
-  app.post('/api/v1/pair/start', async (_req, reply) => {
-    return sendError(reply, 501, 'NOT_IMPLEMENTED', 'Pairing is implemented in Slice 4');
+  app.post('/api/v1/pair/start', async (req, reply) => {
+    const body = (req.body ?? {}) as { role?: Role; ttlSeconds?: number };
+    const role = body.role ?? 'friend';
+    if (!['admin', 'moderator', 'friend'].includes(role)) {
+      return sendError(reply, 400, 'INVALID_ROLE', 'role must be admin, moderator, or friend');
+    }
+    const session = createPairingSession(ctx.db, role, body.ttlSeconds ?? 300);
+    return reply.code(201).send(session);
   });
 
-  app.post('/api/v1/pair/claim', async (_req, reply) => {
-    return sendError(reply, 501, 'NOT_IMPLEMENTED', 'Pairing is implemented in Slice 4');
+  app.post('/api/v1/pair/claim', async (req, reply) => {
+    const body = (req.body ?? {}) as { pin?: string; deviceName?: string };
+    if (!body.pin || !/^[0-9]{6}$/.test(body.pin) || !body.deviceName?.trim()) {
+      return sendError(reply, 400, 'INVALID_INPUT', '6-digit pin and deviceName are required');
+    }
+    const result = claimPairingPin(ctx.db, body.pin, body.deviceName, req.ip);
+    if (!result.ok) {
+      return sendError(reply, result.status, result.code, result.message);
+    }
+    return { deviceId: result.deviceId, role: result.role, token: result.token };
+  });
+
+  app.get('/api/v1/devices', async () => ({
+    devices: listDevices(ctx.db),
+  }));
+
+  app.patch('/api/v1/devices/:deviceId', async (req, reply) => {
+    const { deviceId } = req.params as { deviceId: string };
+    const body = (req.body ?? {}) as { role?: Role };
+    if (!body.role || !['admin', 'moderator', 'friend'].includes(body.role)) {
+      return sendError(reply, 400, 'INVALID_ROLE', 'role must be admin, moderator, or friend');
+    }
+    const ok = updateDeviceRole(ctx.db, deviceId, body.role);
+    if (!ok) return sendError(reply, 404, 'DEVICE_NOT_FOUND', 'Device not found');
+    return { deviceId, role: body.role };
+  });
+
+  app.delete('/api/v1/devices/:deviceId', async (req, reply) => {
+    const { deviceId } = req.params as { deviceId: string };
+    const ok = revokeDevice(ctx.db, deviceId);
+    if (!ok) return sendError(reply, 404, 'DEVICE_NOT_FOUND', 'Device not found');
+    ctx.wsHub.revokeDevice(deviceId);
+    return reply.code(204).send();
   });
 
   return app;
