@@ -32,6 +32,7 @@ import {
   writeJailedTextFile,
 } from './fileJail.js';
 import { WsHub, type Role } from './wsHub.js';
+import { installServerLoader, isSupportedLoader, SUPPORTED_LOADERS } from './loaders.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
@@ -204,6 +205,9 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     }
     const id = `srv_${crypto.randomBytes(6).toString('hex')}`;
     const loader = body.loader ?? 'vanilla';
+    if (!isSupportedLoader(loader)) {
+      return sendError(reply, 400, 'INVALID_INPUT', `Unsupported loader: ${loader}. Supported: ${SUPPORTED_LOADERS.join(', ')}`);
+    }
     const mcVersion = body.mcVersion ?? '1.21.4';
     const port = typeof body.port === 'number' ? body.port : 25565;
     const ramMinMb = typeof body.ramMinMb === 'number' ? body.ramMinMb : 1024;
@@ -223,8 +227,40 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
       )
       .run(id, body.name.trim(), loader, mcVersion, directory, port, ramMinMb, ramMaxMb, now, now);
 
+    // Download & install loader asynchronously; emit progress over WebSocket.
+    void installServerLoader(loader, mcVersion, directory, (ev) => {
+      ctx.wsHub.broadcast(id, 'console', 'server.install', {
+        serverId: id,
+        loader,
+        mcVersion,
+        ...ev,
+      });
+    }).catch((err) => {
+      console.error(`[talos-core] loader install failed for ${id}:`, err);
+    });
+
     const row = ctx.pm.getServer(id)!;
     return reply.code(202).send(formatServerDetail(row));
+  });
+
+  app.post('/api/v1/servers/:id/install', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', `Server ${id} not found`);
+    if (!isSupportedLoader(row.loader)) {
+      return sendError(reply, 400, 'INVALID_INPUT', `Unsupported loader: ${row.loader}`);
+    }
+    void installServerLoader(row.loader, row.mc_version, row.directory, (ev) => {
+      ctx.wsHub.broadcast(id, 'console', 'server.install', {
+        serverId: id,
+        loader: row.loader,
+        mcVersion: row.mc_version,
+        ...ev,
+      });
+    }).catch((err) => {
+      console.error(`[talos-core] loader reinstall failed for ${id}:`, err);
+    });
+    return reply.code(202).send({ serverId: id, status: 'installing', loader: row.loader, mcVersion: row.mc_version });
   });
 
   app.post('/api/v1/servers/import', async (req, reply) => {
