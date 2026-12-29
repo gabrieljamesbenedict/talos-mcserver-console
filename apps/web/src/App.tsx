@@ -714,7 +714,14 @@ function Shell({ children }: { children: React.ReactNode }) {
               {servers.map((s) => {
                 const target = `/servers/${s.id}/dashboard`;
                 const selected = location.pathname.startsWith(`/servers/${s.id}`);
-                const dotColor = s.state === 'running' ? 'var(--status-online)' : s.state === 'crashed' ? 'var(--status-danger)' : 'var(--text-muted)';
+                const dotColor =
+                  s.state === 'running'
+                    ? 'var(--status-online)'
+                    : s.state === 'crashed'
+                      ? 'var(--status-danger)'
+                      : ['downloading', 'starting', 'stopping', 'restarting'].includes(s.state)
+                        ? 'var(--status-warn)'
+                        : 'var(--text-muted)';
                 return (
                   <Link
                     key={s.id}
