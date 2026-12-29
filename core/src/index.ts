@@ -262,7 +262,7 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     ctx.db
       .prepare(
         `INSERT INTO servers (id, name, loader, mc_version, directory, port, ram_min_mb, ram_max_mb, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stopped', ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'downloading', ?, ?)`,
       )
       .run(id, body.name.trim(), loader, mcVersion, directory, port, ramMinMb, ramMaxMb, now, now);
 
@@ -274,9 +274,16 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
         mcVersion,
         ...ev,
       });
-    }).catch((err) => {
-      console.error(`[talos-core] loader install failed for ${id}:`, err);
-    });
+    })
+      .then(() => {
+        ctx.db.prepare("UPDATE servers SET state = 'stopped', updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+        ctx.wsHub.broadcast(id, 'state', 'server.state', { previousState: 'downloading', state: 'stopped', reason: 'install_complete' });
+      })
+      .catch((err) => {
+        console.error(`[talos-core] loader install failed for ${id}:`, err);
+        ctx.db.prepare("UPDATE servers SET state = 'crashed', updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+        ctx.wsHub.broadcast(id, 'state', 'server.state', { previousState: 'downloading', state: 'crashed', reason: 'install_failed' });
+      });
 
     const row = ctx.pm.getServer(id)!;
     return reply.code(202).send(formatServerDetail(row));
@@ -289,6 +296,8 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     if (!isSupportedLoader(row.loader)) {
       return sendError(reply, 400, 'INVALID_INPUT', `Unsupported loader: ${row.loader}`);
     }
+    ctx.db.prepare("UPDATE servers SET state = 'downloading', updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+    ctx.wsHub.broadcast(id, 'state', 'server.state', { previousState: row.state, state: 'downloading', reason: 'reinstall' });
     void installServerLoader(row.loader, row.mc_version, row.directory, (ev) => {
       ctx.wsHub.broadcast(id, 'console', 'server.install', {
         serverId: id,
@@ -296,9 +305,16 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
         mcVersion: row.mc_version,
         ...ev,
       });
-    }).catch((err) => {
-      console.error(`[talos-core] loader reinstall failed for ${id}:`, err);
-    });
+    })
+      .then(() => {
+        ctx.db.prepare("UPDATE servers SET state = 'stopped', updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+        ctx.wsHub.broadcast(id, 'state', 'server.state', { previousState: 'downloading', state: 'stopped', reason: 'install_complete' });
+      })
+      .catch((err) => {
+        console.error(`[talos-core] loader reinstall failed for ${id}:`, err);
+        ctx.db.prepare("UPDATE servers SET state = 'crashed', updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+        ctx.wsHub.broadcast(id, 'state', 'server.state', { previousState: 'downloading', state: 'crashed', reason: 'install_failed' });
+      });
     return reply.code(202).send({ serverId: id, status: 'installing', loader: row.loader, mcVersion: row.mc_version });
   });
 

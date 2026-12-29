@@ -21,7 +21,7 @@ function StatusBadge({ state }: { state: string }) {
       ? 'badge badge-running'
       : state === 'crashed'
         ? 'badge badge-crashed'
-        : ['starting', 'stopping', 'restarting'].includes(state)
+        : ['downloading', 'starting', 'stopping', 'restarting'].includes(state)
           ? 'badge badge-starting'
           : 'badge';
   return <span className={cls}>{state}</span>;
