@@ -26,9 +26,13 @@ function getDefaultSocketPath(): string {
   return path.join(getDefaultDataDir(), 'core.sock');
 }
 
+function getFlag(args: string[], name: string): string | undefined {
+  const idx = args.indexOf(name);
+  return idx !== -1 ? args[idx + 1] : undefined;
+}
+
 function resolveHost(args: string[]): HostTarget {
-  const hostFlag = args.indexOf('--host');
-  const envHost = hostFlag !== -1 ? args[hostFlag + 1] : (process.env.MCPANEL_HOST ?? process.env.TALOS_HOST);
+  const envHost = getFlag(args, '--host') ?? process.env.MCPANEL_HOST ?? process.env.TALOS_HOST;
   if (envHost) {
     return { type: 'http', baseUrl: envHost.replace(/\/$/, '') };
   }
@@ -52,19 +56,27 @@ function resolveHost(args: string[]): HostTarget {
   return { type: 'ipc', socketPath: getDefaultSocketPath() };
 }
 
-function requestJson(target: HostTarget, urlPath: string): Promise<{ status: number; body: unknown }> {
+function requestJson(
+  target: HostTarget,
+  method: string,
+  urlPath: string,
+  body?: unknown,
+): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve, reject) => {
+    const payload = body !== undefined ? JSON.stringify(body) : undefined;
     const headers: Record<string, string> = {};
-    if (target.token) {
-      headers.Authorization = `Bearer ${target.token}`;
+    if (target.token) headers.Authorization = `Bearer ${target.token}`;
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = String(Buffer.byteLength(payload));
     }
 
     const opts: http.RequestOptions =
       target.type === 'ipc'
-        ? { socketPath: target.socketPath, path: urlPath, method: 'GET', headers }
+        ? { socketPath: target.socketPath, path: urlPath, method, headers }
         : (() => {
             const u = new URL(urlPath, target.baseUrl);
-            return { hostname: u.hostname, port: u.port, path: u.pathname + u.search, method: 'GET', headers };
+            return { hostname: u.hostname, port: u.port, path: u.pathname + u.search, method, headers };
           })();
 
     const req = http.request(opts, (res) => {
@@ -80,14 +92,34 @@ function requestJson(target: HostTarget, urlPath: string): Promise<{ status: num
       });
     });
     req.on('error', reject);
+    if (payload) req.write(payload);
     req.end();
   });
+}
+
+function handleResponse(res: { status: number; body: unknown }, jsonMode: boolean): void {
+  if (res.status === 401 || res.status === 403) {
+    console.error(JSON.stringify(res.body, null, 2));
+    process.exit(3);
+  }
+  if (res.status >= 400) {
+    console.error(JSON.stringify(res.body, null, 2));
+    process.exit(1);
+  }
+  console.log(jsonMode ? JSON.stringify(res.body) : JSON.stringify(res.body, null, 2));
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const jsonMode = args.includes('--json');
-  const positional = args.filter((a) => !a.startsWith('--'));
+  const positional = args.filter((a, i) => {
+    if (a.startsWith('--')) return false;
+    const prev = args[i - 1];
+    if (prev && ['--host', '--loader', '--version', '--ram', '--name', '--lines', '--port', '--data-dir'].includes(prev)) {
+      return false;
+    }
+    return true;
+  });
   const command = positional[0] ?? 'info';
   const subcommand = positional[1];
 
@@ -102,31 +134,92 @@ async function main() {
 
   const target = resolveHost(args);
 
-  if (command === 'info') {
-    try {
-      const res = await requestJson(target, '/api/v1/info');
-      if (res.status === 401 || res.status === 403) {
-        console.error(JSON.stringify(res.body, null, 2));
-        process.exit(3);
+  try {
+    if (command === 'info') {
+      const res = await requestJson(target, 'GET', '/api/v1/info');
+      handleResponse(res, jsonMode);
+      return;
+    }
+
+    if (command === 'server') {
+      if (subcommand === 'list') {
+        const res = await requestJson(target, 'GET', '/api/v1/servers');
+        handleResponse(res, jsonMode);
+        return;
       }
-      if (res.status >= 400) {
-        console.error(JSON.stringify(res.body, null, 2));
+      if (subcommand === 'create') {
+        const name = positional[2];
+        if (!name) {
+          console.error('Usage: talos server create <name> [--loader vanilla] [--version 1.21.4] [--port 25565] [--eula]');
+          process.exit(1);
+        }
+        const res = await requestJson(target, 'POST', '/api/v1/servers', {
+          name,
+          loader: getFlag(args, '--loader') ?? 'vanilla',
+          mcVersion: getFlag(args, '--version') ?? '1.21.4',
+          port: Number(getFlag(args, '--port') ?? 25565),
+          acceptEula: args.includes('--eula'),
+        });
+        handleResponse(res, jsonMode);
+        return;
+      }
+      if (subcommand === 'import') {
+        const dir = positional[2];
+        const name = getFlag(args, '--name');
+        if (!dir || !name) {
+          console.error('Usage: talos server import <path> --name <name>');
+          process.exit(1);
+        }
+        const res = await requestJson(target, 'POST', '/api/v1/servers/import', {
+          name,
+          directory: dir,
+        });
+        handleResponse(res, jsonMode);
+        return;
+      }
+      if (['start', 'stop', 'restart', 'kill', 'wake'].includes(subcommand ?? '')) {
+        const id = positional[2];
+        if (!id) {
+          console.error(`Usage: talos server ${subcommand} <id>`);
+          process.exit(1);
+        }
+        const res = await requestJson(target, 'POST', `/api/v1/servers/${encodeURIComponent(id)}/power`, {
+          action: subcommand,
+        });
+        handleResponse(res, jsonMode);
+        return;
+      }
+      if (subcommand === 'delete') {
+        const id = positional[2];
+        if (!id) {
+          console.error('Usage: talos server delete <id> [--delete-files]');
+          process.exit(1);
+        }
+        const qs = args.includes('--delete-files') ? '?deleteFiles=true' : '';
+        const res = await requestJson(target, 'DELETE', `/api/v1/servers/${encodeURIComponent(id)}${qs}`);
+        handleResponse(res, jsonMode);
+        return;
+      }
+    }
+
+    if (command === 'logs') {
+      const id = positional[1];
+      if (!id) {
+        console.error('Usage: talos logs <id> [--lines 100]');
         process.exit(1);
       }
-      if (jsonMode) {
-        console.log(JSON.stringify(res.body));
-      } else {
-        console.log(JSON.stringify(res.body, null, 2));
-      }
+      const lines = Number(getFlag(args, '--lines') ?? 100);
+      const res = await requestJson(target, 'GET', `/api/v1/servers/${encodeURIComponent(id)}/logs?lines=${lines}`);
+      handleResponse(res, jsonMode);
       return;
-    } catch (err) {
-      console.error(`talos-cli: Core daemon unreachable (${err instanceof Error ? err.message : String(err)})`);
-      process.exit(2);
     }
-  }
 
-  console.error(`Unknown command: ${command}. Available: info, daemon run`);
-  process.exit(1);
+    console.error(`Unknown command: ${command}. Available: info, daemon run, server <list|create|import|start|stop|restart|kill|wake|delete>, logs <id>`);
+    process.exit(1);
+  } catch (err) {
+    console.error(`talos-cli: Core daemon unreachable (${err instanceof Error ? err.message : String(err)})`);
+    process.exit(2);
+  }
 }
 
 main().catch((err) => {
