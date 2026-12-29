@@ -1,25 +1,33 @@
 {
   "name": "talos-mcserver-console",
   "version": "0.1.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
+  "description": "Locally hosted Minecraft server console and management suite",
+  "type": "module",
+  "workspaces": [
+    "core",
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "npm run dev --workspace=@talos/core",
+    "build": "npm run build --workspaces --if-present",
+    "cli": "npm run start --workspace=@talos/cli --",
+    "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gabrieljamesbenedict/talos-mcserver-console.git"
   },
-  "keywords": [],
+  "keywords": [
+    "minecraft",
+    "server-manager",
+    "talos"
+  ],
   "author": "",
-  "license": "",
+  "license": "UNLICENSED",
   "bugs": {
     "url": "https://github.com/gabrieljamesbenedict/talos-mcserver-console/issues"
   },
-  "homepage": "https://github.com/gabrieljamesbenedict/talos-mcserver-console#readme",
-
-  "workspaces": [
-    "apps/**",
-    "packages/**"
-  ]
+  "homepage": "https://github.com/gabrieljamesbenedict/talos-mcserver-console#readme"
 }
