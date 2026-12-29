@@ -15,6 +15,9 @@ import type {
 } from '@talos/sdk';
 import { useTalos } from './context/TalosContext';
 import { useToast } from './context/ToastContext';
+import { PlayersPanel } from './components/PlayersPanel';
+import { FilesPanel } from './components/FilesPanel';
+import { PropertiesPanel } from './components/PropertiesPanel';
 
 function StatusBadge({ state }: { state: string }) {
   const cls =
@@ -519,11 +522,7 @@ function ServerWorkspace() {
         </div>
       )}
 
-      {tab === 'players' && (
-        <div className="card" style={{ color: 'var(--text-muted)' }}>
-          Players & moderation panel connected to <code>/api/v1/servers/{id}/players</code>.
-        </div>
-      )}
+      {tab === 'players' && <PlayersPanel serverId={id} />}
 
       {tab === 'mods' && (
         <div style={{ display: 'grid', gap: 12 }}>
@@ -604,18 +603,7 @@ function ServerWorkspace() {
         </div>
       )}
 
-      {tab === 'files' && (
-        <div className="card">
-          <table className="table">
-            <thead><tr><th>Name</th><th>Type</th></tr></thead>
-            <tbody>
-              {files.map((f) => (
-                <tr key={f.path}><td>{f.name}</td><td>{f.isDirectory ? 'dir' : 'file'}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {tab === 'files' && <FilesPanel serverId={id} />}
 
       {tab === 'backups' && (
         <div className="card">
@@ -739,11 +727,12 @@ function ServerWorkspace() {
       )}
 
       {tab === 'settings' && (
-        <div style={{ display: 'grid', gap: 16, maxWidth: 640 }}>
+        <div style={{ display: 'grid', gap: 16, maxWidth: 760 }}>
           <div className="card">
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>DIRECTORY</div>
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{server.directory}</code>
           </div>
+          <PropertiesPanel serverId={id} />
           <div className="card" style={{ borderColor: 'var(--status-danger-border)' }}>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 13, color: 'var(--status-danger-text)', marginBottom: 8 }}>
               DANGER ZONE
