@@ -22,6 +22,12 @@ import {
   revokeDevice,
   updateDeviceRole,
 } from './auth.js';
+import {
+  deleteJailedPath,
+  listJailedDirectory,
+  readJailedTextFile,
+  writeJailedTextFile,
+} from './fileJail.js';
 import { WsHub, type Role } from './wsHub.js';
 
 export const CORE_VERSION = '0.1.0';
@@ -324,6 +330,63 @@ export function buildServer(ctx: CoreContext) {
     const result = ctx.pm.sendCommand(id, cmd);
     if (!result.ok) return sendError(reply, 409, 'SERVER_NOT_RUNNING', result.error ?? 'Server not running');
     return reply.code(202).send({ ok: true });
+  });
+
+  // --- Files (Jailed) ---
+  app.get('/api/v1/servers/:id/files', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { path: relPath } = (req.query ?? {}) as { path?: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const result = listJailedDirectory(row.directory, relPath ?? '/');
+    if (!result.ok) return sendError(reply, result.status, result.code, result.message);
+    return { path: result.path, entries: result.entries };
+  });
+
+  app.get('/api/v1/servers/:id/file', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { path: relPath } = (req.query ?? {}) as { path?: string };
+    if (!relPath) return sendError(reply, 400, 'INVALID_INPUT', 'path query param is required');
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const result = readJailedTextFile(row.directory, relPath);
+    if (!result.ok) return sendError(reply, result.status, result.code, result.message);
+    return { path: result.path, content: result.content, encoding: result.encoding };
+  });
+
+  app.put('/api/v1/servers/:id/file', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { path: relPath } = (req.query ?? {}) as { path?: string };
+    if (!relPath) return sendError(reply, 400, 'INVALID_INPUT', 'path query param is required');
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { content?: string };
+    if (typeof body.content !== 'string') {
+      return sendError(reply, 400, 'INVALID_INPUT', 'content string is required');
+    }
+    const result = writeJailedTextFile(row.directory, relPath, body.content);
+    if (!result.ok) return sendError(reply, result.status, result.code, result.message);
+    return { path: result.path, ok: true };
+  });
+
+  app.delete('/api/v1/servers/:id/file', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { path: relPath } = (req.query ?? {}) as { path?: string };
+    if (!relPath) return sendError(reply, 400, 'INVALID_INPUT', 'path query param is required');
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const result = deleteJailedPath(row.directory, relPath);
+    if (!result.ok) return sendError(reply, result.status, result.code, result.message);
+    return reply.code(204).send();
+  });
+
+  // --- Backups (List) ---
+  app.get('/api/v1/servers/:id/backups', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const backups = ctx.db.prepare('SELECT * FROM backups WHERE server_id = ? ORDER BY created_at DESC').all(id);
+    return { backups };
   });
 
   app.post('/api/v1/pair/start', async (req, reply) => {
