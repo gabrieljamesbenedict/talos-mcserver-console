@@ -285,11 +285,11 @@ components:
       name: ServerTelemetryTick
       summary: Periodic (1-2s) hardware and player telemetry update
       description: >
-        Role `friend` receives only `playersOnline` and `playersMax`;
+        Role `player` receives only `playersOnline` and `playersMax`;
         hardware metrics (`cpuPercent`, `ramUsedMb`, `diskMb`, `tps`) are
-        omitted/null for `friend`.
+        omitted/null for `player`.
       x-channel: telemetry
-      x-required-role: friend
+      x-required-role: player
       contentType: application/json
       payload:
         allOf:
@@ -329,7 +329,7 @@ components:
       name: ServerStateChanged
       summary: Emitted whenever a server transitions between lifecycle states
       x-channel: state
-      x-required-role: friend
+      x-required-role: player
       contentType: application/json
       payload:
         allOf:
@@ -358,7 +358,7 @@ components:
       name: ServerPlayerEvent
       summary: Emitted when a player joins or leaves the server
       x-channel: players
-      x-required-role: friend
+      x-required-role: player
       contentType: application/json
       payload:
         allOf:
@@ -505,7 +505,7 @@ components:
   schemas:
     Role:
       type: string
-      enum: [admin, moderator, friend]
+      enum: [admin, moderator, player]
 
     SubscriptionChannel:
       type: string
