@@ -2,6 +2,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 
 interface HostTarget {
@@ -115,13 +116,78 @@ async function main() {
   const positional = args.filter((a, i) => {
     if (a.startsWith('--')) return false;
     const prev = args[i - 1];
-    if (prev && ['--host', '--loader', '--version', '--ram', '--name', '--lines', '--port', '--data-dir'].includes(prev)) {
+    if (prev && ['--host', '--loader', '--version', '--ram', '--name', '--lines', '--port', '--data-dir', '--token', '--role'].includes(prev)) {
       return false;
     }
     return true;
   });
   const command = positional[0] ?? 'info';
   const subcommand = positional[1];
+
+  if (command === 'host') {
+    const hostsFile = path.join(getDefaultDataDir(), 'cli-hosts.json');
+    const loadHosts = (): { active?: string; hosts: Record<string, { url: string; token?: string }> } => {
+      if (!fs.existsSync(hostsFile)) return { active: 'local', hosts: {} };
+      try {
+        const parsed = JSON.parse(fs.readFileSync(hostsFile, 'utf8')) as {
+          active?: string;
+          hosts?: Record<string, { url: string; token?: string }>;
+        };
+        return { active: parsed.active ?? 'local', hosts: parsed.hosts ?? {} };
+      } catch {
+        return { active: 'local', hosts: {} };
+      }
+    };
+    const saveHosts = (data: { active?: string; hosts: Record<string, { url: string; token?: string }> }) => {
+      fs.mkdirSync(path.dirname(hostsFile), { recursive: true });
+      fs.writeFileSync(hostsFile, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    };
+
+    if (subcommand === 'list') {
+      const cfg = loadHosts();
+      if (jsonMode) {
+        console.log(JSON.stringify(cfg));
+      } else {
+        const active = cfg.active ?? 'local';
+        console.log(`${active === 'local' ? '* ' : '  '}local (IPC: ${getDefaultSocketPath()})`);
+        for (const [name, entry] of Object.entries(cfg.hosts)) {
+          console.log(`${active === name ? '* ' : '  '}${name} (${entry.url})${entry.token ? ' [token]' : ''}`);
+        }
+      }
+      return;
+    }
+    if (subcommand === 'add') {
+      const name = positional[2];
+      const url = positional[3];
+      if (!name || !url) {
+        console.error('Usage: talos host add <name> <url> [--token <token>]');
+        process.exit(1);
+      }
+      const cfg = loadHosts();
+      cfg.hosts[name] = { url: url.replace(/\/$/, ''), token: getFlag(args, '--token') };
+      saveHosts(cfg);
+      console.log(`Added host "${name}" -> ${cfg.hosts[name].url}`);
+      return;
+    }
+    if (subcommand === 'use') {
+      const name = positional[2];
+      if (!name) {
+        console.error('Usage: talos host use <name|local>');
+        process.exit(1);
+      }
+      const cfg = loadHosts();
+      if (name !== 'local' && !cfg.hosts[name]) {
+        console.error(`Unknown host "${name}". Add it first with: talos host add ${name} <url>`);
+        process.exit(1);
+      }
+      cfg.active = name;
+      saveHosts(cfg);
+      console.log(`Active host set to "${name}"`);
+      return;
+    }
+    console.error('Usage: talos host list | add <name> <url> [--token <tok>] | use <name|local>');
+    process.exit(1);
+  }
 
   if (command === 'daemon' && subcommand === 'run') {
     const coreEntry = path.resolve(import.meta.dirname, '..', '..', '..', 'core', 'dist', 'index.js');
@@ -132,9 +198,93 @@ async function main() {
     return;
   }
 
+  if (command === 'daemon' && (subcommand === 'install' || subcommand === 'uninstall')) {
+    if (process.platform === 'win32') {
+      const appData = process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming');
+      const startupCmd = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'talos-core.cmd');
+      if (subcommand === 'install') {
+        const coreExe = path.resolve(path.dirname(process.execPath), 'talos-core.exe');
+        fs.writeFileSync(startupCmd, `@echo off\r\nstart "" /b "${coreExe}"\r\n`, 'utf8');
+        console.log(`Installed Windows startup script: ${startupCmd}`);
+      } else {
+        fs.rmSync(startupCmd, { force: true });
+        console.log(`Removed Windows startup script: ${startupCmd}`);
+      }
+      return;
+    }
+    console.log(`Daemon ${subcommand} automated registration is currently Windows-only. Run "talos daemon run" under systemd/launchd.`);
+    return;
+  }
+
   const target = resolveHost(args);
 
   try {
+    if (command === 'daemon' && subcommand === 'lan') {
+      const mode = positional[2];
+      if (!mode || !['on', 'off'].includes(mode)) {
+        console.error('Usage: talos daemon lan <on|off> [--port <port>]');
+        process.exit(1);
+      }
+      const patch: Record<string, unknown> = { lanEnabled: mode === 'on' };
+      const portFlag = getFlag(args, '--port');
+      if (portFlag) patch.lanPort = Number(portFlag);
+      const res = await requestJson(target, 'PATCH', '/api/v1/system/config', patch);
+      handleResponse(res, jsonMode);
+      return;
+    }
+
+    if (command === 'console') {
+      const id = positional[1];
+      if (!id) {
+        console.error('Usage: talos console <id>');
+        process.exit(1);
+      }
+      if (target.type !== 'http' || !target.baseUrl) {
+        console.error('Interactive WebSocket console requires a LAN/HTTP host (--host http://127.0.0.1:<port> or talos host use <name>).');
+        process.exit(1);
+      }
+      const wsUrl = target.baseUrl.replace(/^http/, 'ws') + '/ws';
+      const ws = new WebSocket(wsUrl);
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
+      const cleanup = () => {
+        rl.close();
+        try { ws.close(); } catch { /* ignore */ }
+      };
+      process.on('SIGINT', () => {
+        cleanup();
+        process.exit(0);
+      });
+
+      ws.addEventListener('open', () => {
+        if (target.token) {
+          ws.send(JSON.stringify({ type: 'auth', token: target.token }));
+        }
+        ws.send(JSON.stringify({ type: 'subscribe', serverId: id, channels: ['console'] }));
+      });
+      ws.addEventListener('message', (event) => {
+        try {
+          const msg = JSON.parse(String(event.data)) as { type?: string; lines?: string[]; line?: string };
+          if (msg.type === 'console.history' && Array.isArray(msg.lines)) {
+            for (const line of msg.lines) console.log(line);
+          } else if (msg.type === 'console.line' && msg.line !== undefined) {
+            console.log(msg.line);
+          }
+        } catch {
+          console.log(String(event.data));
+        }
+      });
+      ws.addEventListener('close', () => {
+        cleanup();
+        process.exit(0);
+      });
+      rl.on('line', (line) => {
+        if (line.trim() && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'console.input', serverId: id, command: line }));
+        }
+      });
+      return;
+    }
     if (command === 'info') {
       const res = await requestJson(target, 'GET', '/api/v1/info');
       handleResponse(res, jsonMode);
@@ -300,7 +450,7 @@ async function main() {
       return;
     }
 
-    console.error(`Unknown command: ${command}. Available: info, daemon run, status, server, logs, config, players, pair`);
+    console.error(`Unknown command: ${command}. Available: info, host, daemon, status, server, logs, console, config, players, pair`);
     process.exit(1);
   } catch (err) {
     console.error(`talos-cli: Core daemon unreachable (${err instanceof Error ? err.message : String(err)})`);
