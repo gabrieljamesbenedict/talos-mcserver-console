@@ -1,0 +1,79 @@
+asyncapi: 3.0.0
+info:
+  title: Talos Core WebSocket Events
+  version: 0.1.0
+  description: Typed WebSocket event envelope for real-time console, telemetry, and server state updates.
+channels:
+  events:
+    address: /api/v1/ws
+    messages:
+      console.line:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/EventEnvelope'
+            - type: object
+              properties:
+                type:
+                  const: console.line
+                payload:
+                  type: object
+                  required: [line, level]
+                  properties:
+                    line:
+                      type: string
+                    level:
+                      type: string
+                      enum: [INFO, WARN, ERROR, DEBUG]
+      telemetry.tick:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/EventEnvelope'
+            - type: object
+              properties:
+                type:
+                  const: telemetry.tick
+                payload:
+                  type: object
+                  properties:
+                    cpu_percent:
+                      type: number
+                    ram_used_mb:
+                      type: number
+                    ram_max_mb:
+                      type: number
+                    players_online:
+                      type: integer
+                    tps:
+                      type: number
+                      nullable: true
+      server.state:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/EventEnvelope'
+            - type: object
+              properties:
+                type:
+                  const: server.state
+                payload:
+                  type: object
+                  required: [state]
+                  properties:
+                    state:
+                      type: string
+                      enum: [stopped, starting, running, stopping, crashed]
+components:
+  schemas:
+    EventEnvelope:
+      type: object
+      required: [type, serverId, ts, payload]
+      properties:
+        type:
+          type: string
+        serverId:
+          type: string
+          nullable: true
+        ts:
+          type: string
+          format: date-time
+        payload:
+          type: object
