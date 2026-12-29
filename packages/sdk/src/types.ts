@@ -4,6 +4,7 @@ export type SupportedLoader = 'vanilla' | 'paper' | 'fabric' | 'forge' | 'neofor
 
 export type ServerState =
   | 'stopped'
+  | 'downloading'
   | 'starting'
   | 'running'
   | 'stopping'
