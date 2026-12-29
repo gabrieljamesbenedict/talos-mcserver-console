@@ -340,17 +340,23 @@ function ServerWorkspace() {
     void refresh();
     if (!id || !wsClient) return;
     wsClient.connect();
-    wsClient.subscribe(id, ['console', 'telemetry', 'status']);
+    wsClient.subscribe(id, ['console', 'telemetry', 'status', 'state']);
     const off = wsClient.onMessage((msg) => {
       if (msg.serverId !== id) return;
       if (msg.type === 'console.history' && Array.isArray(msg.lines)) setLogs(msg.lines);
       if (msg.type === 'console.line' && typeof msg.line === 'string') {
         setLogs((prev) => [...prev.slice(-1499), msg.line!]);
       }
+      if (msg.type === 'server.state') {
+        const nextState = (msg.payload as { state?: string } | undefined)?.state ?? (msg as { state?: string }).state;
+        if (nextState) {
+          setServer((prev) => (prev ? { ...prev, state: nextState as ServerDetail['state'] } : prev));
+        }
+      }
     });
     return () => {
       off();
-      wsClient.unsubscribe(id, ['console', 'telemetry', 'status']);
+      wsClient.unsubscribe(id, ['console', 'telemetry', 'status', 'state']);
     };
   }, [id, client, wsClient]);
 

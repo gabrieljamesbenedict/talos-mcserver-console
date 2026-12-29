@@ -169,7 +169,7 @@ export interface TelemetryPayload {
   uptimeSeconds?: number;
 }
 
-export type WsChannel = 'console' | 'telemetry' | 'status';
+export type WsChannel = 'console' | 'telemetry' | 'status' | 'state';
 
 export interface WsMessage {
   type: string;
