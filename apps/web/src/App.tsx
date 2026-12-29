@@ -683,6 +683,13 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const matchServer = location.pathname.match(/^\/servers\/([^/]+)/);
   const currentServerId = matchServer && matchServer[1] !== 'new' ? matchServer[1] : servers[0]?.id;
+  const currentServer = servers.find((s) => s.id === currentServerId);
+  const contentLabel =
+    currentServer?.loader === 'paper'
+      ? 'Plugins'
+      : ['fabric', 'forge', 'neoforge'].includes(currentServer?.loader ?? '')
+        ? 'Mods'
+        : null;
   const isActive = (p: string) => (location.pathname === p ? 'sidebar-link active' : 'sidebar-link');
 
   return (
@@ -722,7 +729,9 @@ function Shell({ children }: { children: React.ReactNode }) {
             <Link className={location.pathname === `/servers/${currentServerId}/dashboard` || location.pathname === `/servers/${currentServerId}` ? 'sidebar-link active' : 'sidebar-link'} to={`/servers/${currentServerId}/dashboard`}>Dashboard</Link>
             <Link className={isActive(`/servers/${currentServerId}/console`)} to={`/servers/${currentServerId}/console`}>Console</Link>
             <Link className={isActive(`/servers/${currentServerId}/players`)} to={`/servers/${currentServerId}/players`}>Players</Link>
-            <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>Mods</Link>
+            {contentLabel && (
+              <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>{contentLabel}</Link>
+            )}
             <Link className={isActive(`/servers/${currentServerId}/files`)} to={`/servers/${currentServerId}/files`}>Files</Link>
             <Link className={isActive(`/servers/${currentServerId}/settings`)} to={`/servers/${currentServerId}/settings`}>Settings</Link>
             <Link className={isActive(`/servers/${currentServerId}/backups`)} to={`/servers/${currentServerId}/backups`}>Backups</Link>
