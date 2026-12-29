@@ -302,8 +302,10 @@ function CreateServerPage() {
 
 function ServerWorkspace() {
   const { id, tab: rawTab } = useParams<{ id: string; tab?: string }>();
+  const navigate = useNavigate();
   const { client, wsClient } = useTalos();
   const [server, setServer] = useState<ServerDetail | null>(null);
+  const [deleteFiles, setDeleteFiles] = useState(false);
   const validTabs = ['dashboard', 'console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
   type TabName = (typeof validTabs)[number];
   const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
@@ -552,8 +554,30 @@ function ServerWorkspace() {
       )}
 
       {tab === 'settings' && (
-        <div className="card" style={{ color: 'var(--text-muted)' }}>
-          Directory: <code>{server.directory}</code>
+        <div style={{ display: 'grid', gap: 16, maxWidth: 640 }}>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>DIRECTORY</div>
+            <code style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{server.directory}</code>
+          </div>
+          <div className="card" style={{ borderColor: 'var(--status-danger-border)' }}>
+            <div style={{ fontFamily: 'var(--font-display)', fontSize: 13, color: 'var(--status-danger-text)', marginBottom: 8 }}>
+              DANGER ZONE
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 12, color: 'var(--text-secondary)' }}>
+              <input type="checkbox" checked={deleteFiles} onChange={(e) => setDeleteFiles(e.target.checked)} />
+              Also delete server files on disk
+            </label>
+            <button
+              className="btn btn-danger"
+              onClick={async () => {
+                if (!window.confirm(`Delete "${server.name}"${deleteFiles ? ' AND all its files on disk' : ''}?`)) return;
+                await client.deleteServer(id, deleteFiles);
+                navigate('/');
+              }}
+            >
+              Delete Server
+            </button>
+          </div>
         </div>
       )}
     </div>
