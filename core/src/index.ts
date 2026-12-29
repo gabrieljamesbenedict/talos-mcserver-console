@@ -103,6 +103,19 @@ function formatServerDetail(row: ServerRow) {
 export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
   const app = Fastify({ logger: true });
 
+  app.addHook('onRequest', async (req, reply) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      reply.header('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+      reply.header('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      return reply.code(204).send();
+    }
+  });
+
   app.addHook('preHandler', async (req, reply) => {
     const cleanPath = (req.url ?? '/').split('?')[0];
     if (options.isLocal) {
