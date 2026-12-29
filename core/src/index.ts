@@ -528,11 +528,11 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
 
   app.put('/api/v1/servers/:id/file', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const { path: relPath } = (req.query ?? {}) as { path?: string };
+    const body = (req.body ?? {}) as { path?: string; content?: string };
+    const relPath = ((req.query ?? {}) as { path?: string }).path ?? body.path;
     if (!relPath) return sendError(reply, 400, 'INVALID_INPUT', 'path query param is required');
     const row = ctx.pm.getServer(id);
     if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
-    const body = (req.body ?? {}) as { content?: string };
     if (typeof body.content !== 'string') {
       return sendError(reply, 400, 'INVALID_INPUT', 'content string is required');
     }
