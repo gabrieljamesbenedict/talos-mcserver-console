@@ -54,7 +54,7 @@ export class WakeOnJoinManager {
         socket.end();
         if (intent === 2) {
           this.disable(serverId);
-          void this.pm.startServer(serverId).catch((err) => {
+          void this.pm.power(serverId, 'start').catch((err: unknown) => {
             console.error(`[talos-core] wake-on-join failed for ${serverId}:`, err);
           });
         }

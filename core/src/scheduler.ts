@@ -93,13 +93,13 @@ export class CronScheduler {
     try {
       switch (sched.action) {
         case 'start':
-          await this.pm.startServer(sched.server_id);
+          await this.pm.power(sched.server_id, 'start');
           break;
         case 'stop':
-          await this.pm.stopServer(sched.server_id);
+          await this.pm.power(sched.server_id, 'stop');
           break;
         case 'restart':
-          await this.pm.restartServer(sched.server_id);
+          await this.pm.power(sched.server_id, 'restart');
           break;
         case 'backup':
           await createBackup(this.db, this.pm, this.backupsDir, sched.server_id, {
