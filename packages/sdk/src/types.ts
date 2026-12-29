@@ -1,0 +1,180 @@
+export type Role = 'player' | 'moderator' | 'admin';
+
+export type SupportedLoader = 'vanilla' | 'paper' | 'fabric' | 'forge' | 'neoforge';
+
+export type ServerState =
+  | 'stopped'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'restarting'
+  | 'crashed'
+  | 'creating'
+  | 'updating';
+
+export type PowerAction = 'start' | 'stop' | 'restart' | 'kill' | 'wake';
+
+export interface CoreInfo {
+  version: string;
+  apiVersion: string;
+  platform: string;
+  uptimeSeconds?: number;
+  javaRuntimes?: Array<{ path: string; version: string; major: number; vendor: string }>;
+}
+
+export interface CoreConfig {
+  lanEnabled: boolean;
+  lanPort: number;
+  serveWebUi: boolean;
+  upnpEnabled: boolean;
+  restartRequired?: boolean;
+}
+
+export interface ServerSummary {
+  id: string;
+  name: string;
+  loader: string;
+  mcVersion: string;
+  port: number;
+  state: ServerState;
+  ramMinMb?: number;
+  ramMaxMb?: number;
+  playersOnline?: number;
+  playersMax?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ServerDetail extends ServerSummary {
+  directory: string;
+  eulaAccepted?: boolean;
+}
+
+export interface CreateServerInput {
+  name: string;
+  loader: SupportedLoader;
+  mcVersion: string;
+  port?: number;
+  ramMinMb?: number;
+  ramMaxMb?: number;
+  acceptEula?: boolean;
+}
+
+export interface ImportServerInput {
+  name: string;
+  directory: string;
+  loader?: string;
+  mcVersion?: string;
+  port?: number;
+}
+
+export interface DeviceRecord {
+  id: string;
+  name?: string;
+  role: Role;
+  created_at?: string;
+  last_seen_at?: string;
+  revoked_at?: string | null;
+}
+
+export interface PairingStartResult {
+  pin: string;
+  sessionId?: string;
+  role: Role;
+  expiresAt: string;
+}
+
+export interface PairingClaimResult {
+  token: string;
+  deviceId: string;
+  role: Role;
+}
+
+export interface PlayerLists {
+  online?: string[];
+  whitelist?: Array<{ name: string; uuid?: string }>;
+  ops?: Array<{ name: string; uuid?: string; level?: number }>;
+  bannedPlayers?: Array<{ name: string; reason?: string }>;
+  bannedIps?: Array<{ ip: string; reason?: string }>;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size?: number;
+  updatedAt?: string;
+}
+
+export interface BackupRecord {
+  id: string;
+  server_id: string;
+  label: string | null;
+  file_path: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface ModrinthSearchHit {
+  project_id: string;
+  slug: string;
+  title: string;
+  description: string;
+  downloads: number;
+  icon_url?: string;
+  categories?: string[];
+  versions?: string[];
+}
+
+export interface ModrinthVersion {
+  id: string;
+  project_id: string;
+  name: string;
+  version_number: string;
+  game_versions: string[];
+  loaders: string[];
+  files: Array<{ url: string; filename: string; primary: boolean; size: number }>;
+}
+
+export interface InstalledModEntry {
+  filename: string;
+  enabled: boolean;
+  size: number;
+  updatedAt: string;
+}
+
+export type ScheduleAction = 'start' | 'stop' | 'restart' | 'backup' | 'command';
+
+export interface ScheduleRecord {
+  id: string;
+  server_id: string;
+  cron: string;
+  action: ScheduleAction;
+  payload: string | null;
+  enabled: number | boolean;
+  last_run_at: string | null;
+  created_at: string;
+}
+
+export interface TelemetryPayload {
+  serverId: string;
+  cpuPercent?: number;
+  ramBytes?: number;
+  ramMaxBytes?: number;
+  diskBytes?: number;
+  tps?: number;
+  playersOnline?: number;
+  playersMax?: number;
+  uptimeSeconds?: number;
+}
+
+export type WsChannel = 'console' | 'telemetry' | 'status';
+
+export interface WsMessage {
+  type: string;
+  serverId?: string;
+  lines?: string[];
+  line?: string;
+  payload?: unknown;
+  [key: string]: unknown;
+}

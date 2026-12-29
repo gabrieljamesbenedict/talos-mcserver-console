@@ -1,0 +1,256 @@
+import type {
+  BackupRecord,
+  CoreConfig,
+  CoreInfo,
+  CreateServerInput,
+  DeviceRecord,
+  FileEntry,
+  ImportServerInput,
+  InstalledModEntry,
+  ModrinthSearchHit,
+  ModrinthVersion,
+  PairingClaimResult,
+  PairingStartResult,
+  PlayerLists,
+  PowerAction,
+  Role,
+  ScheduleAction,
+  ScheduleRecord,
+  ServerDetail,
+  ServerSummary,
+} from './types.js';
+
+export type TransportFn = (
+  method: string,
+  path: string,
+  body?: unknown,
+) => Promise<{ status: number; data: unknown }>;
+
+export interface TalosClientOptions {
+  baseUrl?: string;
+  token?: string | null;
+  transport?: TransportFn;
+}
+
+export class TalosApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'TalosApiError';
+  }
+}
+
+export class TalosClient {
+  private baseUrl: string;
+  private token: string | null;
+  private transport?: TransportFn;
+
+  constructor(opts: TalosClientOptions = {}) {
+    this.baseUrl = (opts.baseUrl ?? '').replace(/\/$/, '');
+    this.token = opts.token ?? null;
+    this.transport = opts.transport;
+  }
+
+  setToken(token: string | null): void {
+    this.token = token;
+  }
+
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    if (this.transport) {
+      const res = await this.transport(method, path, body);
+      if (res.status >= 400) {
+        const errObj = (res.data ?? {}) as { error?: { code?: string; message?: string } };
+        throw new TalosApiError(
+          res.status,
+          errObj.error?.code ?? 'REQUEST_FAILED',
+          errObj.error?.message ?? `HTTP ${res.status}`,
+        );
+      }
+      return res.data as T;
+    }
+
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = text;
+    }
+
+    if (!res.ok) {
+      const errObj = (parsed ?? {}) as { error?: { code?: string; message?: string } };
+      throw new TalosApiError(
+        res.status,
+        errObj.error?.code ?? 'REQUEST_FAILED',
+        errObj.error?.message ?? `HTTP ${res.status}`,
+      );
+    }
+    return parsed as T;
+  }
+
+  // System & Auth
+  getInfo(): Promise<CoreInfo> {
+    return this.request('GET', '/api/v1/info');
+  }
+  getConfig(): Promise<CoreConfig> {
+    return this.request('GET', '/api/v1/system/config');
+  }
+  updateConfig(patch: Partial<CoreConfig>): Promise<CoreConfig> {
+    return this.request('PATCH', '/api/v1/system/config', patch);
+  }
+  startPairing(role: Role = 'player', ttlSeconds?: number): Promise<PairingStartResult> {
+    return this.request('POST', '/api/v1/pair/start', { role, ttlSeconds });
+  }
+  claimPairing(pin: string, deviceName?: string): Promise<PairingClaimResult> {
+    return this.request('POST', '/api/v1/pair/claim', { pin, deviceName });
+  }
+  listDevices(): Promise<{ devices: DeviceRecord[] }> {
+    return this.request('GET', '/api/v1/devices');
+  }
+  revokeDevice(deviceId: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/devices/${encodeURIComponent(deviceId)}`);
+  }
+
+  // Servers
+  listServers(): Promise<{ servers: ServerSummary[] }> {
+    return this.request('GET', '/api/v1/servers');
+  }
+  getServer(id: string): Promise<ServerDetail> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}`);
+  }
+  createServer(input: CreateServerInput): Promise<ServerDetail> {
+    return this.request('POST', '/api/v1/servers', input);
+  }
+  importServer(input: ImportServerInput): Promise<ServerDetail> {
+    return this.request('POST', '/api/v1/servers/import', input);
+  }
+  deleteServer(id: string, deleteFiles = false): Promise<void> {
+    return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}${deleteFiles ? '?deleteFiles=true' : ''}`);
+  }
+  power(id: string, action: PowerAction): Promise<{ ok: boolean; state?: string }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/power`, { action });
+  }
+  reinstallLoader(id: string): Promise<{ serverId: string; status: string }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/install`);
+  }
+  sendCommand(id: string, command: string): Promise<{ ok: boolean }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/command`, { command });
+  }
+  getLogs(id: string, lines = 150): Promise<{ lines: string[] }> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/logs?lines=${lines}`);
+  }
+
+  // Properties
+  getProperties(id: string): Promise<{ properties: Record<string, string | number | boolean> }> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/properties`);
+  }
+  updateProperties(id: string, properties: Record<string, string | number | boolean>): Promise<{ ok: boolean }> {
+    return this.request('PUT', `/api/v1/servers/${encodeURIComponent(id)}/properties`, { properties });
+  }
+
+  // Players
+  getPlayers(id: string): Promise<PlayerLists> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/players`);
+  }
+  addPlayer(id: string, list: 'whitelist' | 'ops' | 'banned-players' | 'banned-ips', body: Record<string, unknown>): Promise<unknown> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/players/${list}`, body);
+  }
+  removePlayer(id: string, list: 'whitelist' | 'ops' | 'banned-players' | 'banned-ips', name: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/players/${list}/${encodeURIComponent(name)}`);
+  }
+  kickPlayer(id: string, name: string, reason?: string): Promise<unknown> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/players/kick`, { name, reason });
+  }
+
+  // Files
+  listFiles(id: string, dir = ''): Promise<{ entries: FileEntry[] }> {
+    const qs = dir ? `?path=${encodeURIComponent(dir)}` : '';
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/files${qs}`);
+  }
+  readFile(id: string, filePath: string): Promise<{ path: string; content: string }> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`);
+  }
+  writeFile(id: string, filePath: string, content: string): Promise<{ ok: boolean }> {
+    return this.request('PUT', `/api/v1/servers/${encodeURIComponent(id)}/file`, { path: filePath, content });
+  }
+  deleteFile(id: string, filePath: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`);
+  }
+
+  // Backups
+  listBackups(id: string): Promise<{ backups: BackupRecord[] }> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/backups`);
+  }
+  createBackup(id: string, label?: string): Promise<BackupRecord> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/backups`, { label });
+  }
+  restoreBackup(id: string, backupId: string): Promise<{ restoredFiles: number }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/restore`);
+  }
+  deleteBackup(id: string, backupId: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}`);
+  }
+  getBackupDownloadUrl(id: string, backupId: string): string {
+    return `${this.baseUrl}/api/v1/servers/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/download`;
+  }
+
+  // Modrinth & Mods
+  searchModrinth(query: string, opts?: { loader?: string; mcVersion?: string; limit?: number }): Promise<{ hits: ModrinthSearchHit[]; total_hits: number }> {
+    const params = new URLSearchParams({ q: query });
+    if (opts?.loader) params.set('loader', opts.loader);
+    if (opts?.mcVersion) params.set('mcVersion', opts.mcVersion);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    return this.request('GET', `/api/v1/modrinth/search?${params.toString()}`);
+  }
+  getModrinthVersions(projectId: string, opts?: { loader?: string; mcVersion?: string }): Promise<{ versions: ModrinthVersion[] }> {
+    const params = new URLSearchParams();
+    if (opts?.loader) params.set('loader', opts.loader);
+    if (opts?.mcVersion) params.set('mcVersion', opts.mcVersion);
+    const qs = params.toString();
+    return this.request('GET', `/api/v1/modrinth/projects/${encodeURIComponent(projectId)}/versions${qs ? `?${qs}` : ''}`);
+  }
+  listInstalledMods(id: string): Promise<{ mods: InstalledModEntry[] }> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/mods`);
+  }
+  installMod(id: string, versionId: string): Promise<{ filename: string; size: number; versionId: string }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/mods/install`, { versionId });
+  }
+  toggleMod(id: string, filename: string): Promise<{ filename: string; enabled: boolean }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/mods/${encodeURIComponent(filename)}/toggle`);
+  }
+  deleteMod(id: string, filename: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/mods/${encodeURIComponent(filename)}`);
+  }
+
+  // Schedules & Wake-on-Join
+  listSchedules(id: string): Promise<{ schedules: ScheduleRecord[] }> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/schedules`);
+  }
+  createSchedule(id: string, input: { cron: string; action: ScheduleAction; payload?: string }): Promise<ScheduleRecord> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/schedules`, input);
+  }
+  deleteSchedule(id: string, scheduleId: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/schedules/${encodeURIComponent(scheduleId)}`);
+  }
+  setWakeProxy(id: string, enabled: boolean): Promise<{ serverId: string; enabled: boolean; port: number }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/wake-proxy`, { enabled });
+  }
+}

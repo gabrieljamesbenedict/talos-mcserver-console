@@ -44,6 +44,7 @@ import {
 } from './modrinth.js';
 import { CronScheduler, type ScheduleAction } from './scheduler.js';
 import { WakeOnJoinManager } from './wakeProxy.js';
+import { startDiscoveryResponder, type DiscoveryResponder } from './discovery.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
@@ -102,6 +103,19 @@ function formatServerDetail(row: ServerRow) {
 export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
   const app = Fastify({ logger: true });
 
+  app.addHook('onRequest', async (req, reply) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      reply.header('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+      reply.header('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      return reply.code(204).send();
+    }
+  });
+
   app.addHook('preHandler', async (req, reply) => {
     const cleanPath = (req.url ?? '/').split('?')[0];
     if (options.isLocal) {
@@ -114,6 +128,15 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     }
 
     if (isPublicRoute(req.method, cleanPath)) {
+      return;
+    }
+
+    if (
+      ctx.config.serveWebUi &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      !cleanPath.startsWith('/api/') &&
+      cleanPath !== '/ws'
+    ) {
       return;
     }
 
@@ -149,6 +172,10 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
   app.get('/api/v1/system/java', async () => ({
     runtimes: ctx.javaRuntimes,
   }));
+
+  app.get('/api/v1/system/config', async () => {
+    return ctx.config;
+  });
 
   app.patch('/api/v1/system/config', async (req) => {
     const body = (req.body ?? {}) as Partial<CoreConfig>;
@@ -740,6 +767,49 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     return reply.code(204).send();
   });
 
+  // --- Optional Static Web UI Serving (SPA fallback) ---
+  const MIME_TYPES: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.ico': 'image/x-icon',
+    '.woff2': 'font/woff2',
+  };
+  const webDistDir = path.resolve(process.cwd(), 'apps', 'web', 'dist');
+
+  app.setNotFoundHandler((req, reply) => {
+    const cleanPath = (req.url ?? '/').split('?')[0];
+    if (
+      !ctx.config.serveWebUi ||
+      (req.method !== 'GET' && req.method !== 'HEAD') ||
+      cleanPath.startsWith('/api/') ||
+      cleanPath === '/ws'
+    ) {
+      return sendError(reply, 404, 'NOT_FOUND', `Route not found: ${cleanPath}`);
+    }
+
+    const indexPath = path.join(webDistDir, 'index.html');
+    if (!fs.existsSync(indexPath)) {
+      return sendError(reply, 404, 'WEB_UI_NOT_BUILT', 'Web UI dist/index.html not found');
+    }
+
+    const requestedRel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '');
+    const candidate = path.resolve(webDistDir, requestedRel);
+    const rootWithSep = webDistDir.endsWith(path.sep) ? webDistDir : `${webDistDir}${path.sep}`;
+    const targetFile =
+      candidate.startsWith(rootWithSep) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+        ? candidate
+        : indexPath;
+
+    const ext = path.extname(targetFile).toLowerCase();
+    reply.header('Content-Type', MIME_TYPES[ext] ?? 'application/octet-stream');
+    return reply.send(fs.createReadStream(targetFile));
+  });
+
   return app;
 }
 
@@ -791,10 +861,12 @@ async function main() {
   }
 
   let lanApp: ReturnType<typeof buildServer> | null = null;
+  let discovery: DiscoveryResponder | null = null;
   if (config.lanEnabled) {
     lanApp = buildServer(ctx, { isLocal: false });
     wsHub.attachToServer(lanApp.server, false);
     await lanApp.listen({ host: '0.0.0.0', port: config.lanPort });
+    discovery = startDiscoveryResponder({ lanPort: config.lanPort, version: CORE_VERSION });
     lanApp.log.info({ host: '0.0.0.0', port: config.lanPort }, 'talos-core LAN TCP listener enabled');
   }
 
@@ -815,6 +887,7 @@ async function main() {
   const shutdown = async () => {
     localApp.log.info('Shutting down talos-core...');
     clearInterval(telemetryTimer);
+    discovery?.close();
     await pm.stopAll();
     wsHub.closeAll();
     if (lanApp) await lanApp.close();

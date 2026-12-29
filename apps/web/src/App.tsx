@@ -1,0 +1,655 @@
+import React, { useEffect, useState } from 'react';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import type {
+  BackupRecord,
+  CoreConfig,
+  DeviceRecord,
+  FileEntry,
+  InstalledModEntry,
+  ModrinthSearchHit,
+  ScheduleAction,
+  ScheduleRecord,
+  ServerDetail,
+  ServerSummary,
+  SupportedLoader,
+} from '@talos/sdk';
+import { useTalos } from './context/TalosContext';
+
+function StatusBadge({ state }: { state: string }) {
+  const cls =
+    state === 'running'
+      ? 'badge badge-running'
+      : state === 'crashed'
+        ? 'badge badge-crashed'
+        : ['starting', 'stopping', 'restarting'].includes(state)
+          ? 'badge badge-starting'
+          : 'badge';
+  return <span className={cls}>{state}</span>;
+}
+
+function PairPage() {
+  const { connect, useLocal, isDesktop } = useTalos();
+  const navigate = useNavigate();
+  const [url, setUrl] = useState(isDesktop ? 'http://127.0.0.1:45800' : window.location.origin);
+  const [pin, setPin] = useState('');
+  const [deviceName, setDeviceName] = useState(isDesktop ? 'Talos Desktop' : 'Talos Web');
+  const [discovered, setDiscovered] = useState<Array<{ name: string; version: string; url: string }>>([]);
+  const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleScan = async () => {
+    if (!window.talosDesktop) return;
+    setScanning(true);
+    setError(null);
+    try {
+      const results = await window.talosDesktop.discoverCores(1500);
+      setDiscovered(results);
+      if (results.length === 0) setError('No Talos cores found on local network.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${url.replace(/\/$/, '')}/api/v1/pair/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: pin.trim(), deviceName }),
+      });
+      const data = (await res.json()) as { token?: string; error?: { message?: string } };
+      if (!res.ok || !data.token) {
+        throw new Error(data.error?.message ?? `Pairing failed (HTTP ${res.status})`);
+      }
+      connect(url, data.token);
+      navigate('/');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: 24 }}>
+      <form className="card" style={{ width: '100%', maxWidth: 440 }} onSubmit={handleSubmit}>
+        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 20, margin: '0 0 6px', color: 'var(--accent)' }}>
+          TALOS CONSOLE
+        </h1>
+        <p style={{ color: 'var(--text-muted)', margin: '0 0 16px', fontSize: 12 }}>
+          {isDesktop
+            ? 'Scan your local network, enter a LAN/tunnel URL, or use the local core.'
+            : 'Enter the 6-digit pairing PIN from your Talos daemon.'}
+        </p>
+
+        {isDesktop && (
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <button type="button" className="btn btn-primary" onClick={() => void handleScan()} disabled={scanning}>
+                {scanning ? 'Scanning…' : 'Scan Local Network'}
+              </button>
+              <button type="button" className="btn" onClick={() => { useLocal(); navigate('/'); }}>
+                Use Local Core (IPC)
+              </button>
+            </div>
+            {discovered.map((c) => (
+              <button
+                key={c.url}
+                type="button"
+                className="btn"
+                style={{ width: '100%', justifyContent: 'space-between', marginBottom: 4 }}
+                onClick={() => setUrl(c.url)}
+              >
+                <span>{c.name} (v{c.version})</span>
+                <span style={{ color: 'var(--text-muted)' }}>{c.url}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <label style={{ display: 'block', marginBottom: 10 }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>HOST URL</div>
+          <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} required />
+        </label>
+        <label style={{ display: 'block', marginBottom: 10 }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>6-DIGIT PIN</div>
+          <input className="input" value={pin} onChange={(e) => setPin(e.target.value)} placeholder="123456" required />
+        </label>
+        <label style={{ display: 'block', marginBottom: 14 }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>DEVICE NAME</div>
+          <input className="input" value={deviceName} onChange={(e) => setDeviceName(e.target.value)} />
+        </label>
+        {error && <div style={{ color: 'var(--status-danger-text)', marginBottom: 12, fontSize: 12 }}>{error}</div>}
+        <button className="btn btn-primary" style={{ width: '100%', padding: '8px 12px' }} disabled={busy}>
+          {busy ? 'Pairing…' : 'Pair & Connect'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function DashboardPage() {
+  const { client } = useTalos();
+  const [servers, setServers] = useState<ServerSummary[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      const res = await client.listServers();
+      setServers(res.servers);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, [client]);
+
+  const handlePower = async (id: string, action: 'start' | 'stop' | 'restart') => {
+    try {
+      await client.power(id, action);
+      void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 16, margin: 0, letterSpacing: '0.04em' }}>SERVERS</h2>
+        <Link className="btn btn-primary" to="/servers/new">+ New Server</Link>
+      </div>
+      {error && <div className="card" style={{ borderColor: 'var(--status-danger-border)', color: 'var(--status-danger-text)', marginBottom: 12 }}>{error}</div>}
+      {servers.length === 0 ? (
+        <div className="card" style={{ color: 'var(--text-muted)' }}>No servers yet. Create or import one to get started.</div>
+      ) : (
+        <div className="grid-cards">
+          {servers.map((s) => (
+            <div key={s.id} className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <Link to={`/servers/${s.id}`} style={{ fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--text-primary)' }}>
+                  {s.name}
+                </Link>
+                <StatusBadge state={s.state} />
+              </div>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
+                {s.loader.toUpperCase()} {s.mcVersion} · :{s.port}
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <Link className="btn" to={`/servers/${s.id}`}>Console</Link>
+                {s.state === 'running' ? (
+                  <>
+                    <button className="btn" onClick={() => void handlePower(s.id, 'restart')}>Restart</button>
+                    <button className="btn btn-danger" onClick={() => void handlePower(s.id, 'stop')}>Stop</button>
+                  </>
+                ) : (
+                  <button className="btn btn-success" onClick={() => void handlePower(s.id, 'start')}>Start</button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CreateServerPage() {
+  const { client, isDesktop } = useTalos();
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  const [loader, setLoader] = useState<SupportedLoader>('paper');
+  const [mcVersion, setMcVersion] = useState('1.21.4');
+  const [port, setPort] = useState(25565);
+  const [ramMaxMb, setRamMaxMb] = useState(2048);
+  const [acceptEula, setAcceptEula] = useState(true);
+  const [importDir, setImportDir] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const created = await client.createServer({ name, loader, mcVersion, port, ramMaxMb, acceptEula });
+      navigate(`/servers/${created.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleImport = async () => {
+    setError(null);
+    try {
+      const dir = isDesktop && window.talosDesktop ? await window.talosDesktop.pickDirectory() : importDir;
+      if (!dir) return;
+      const imported = await client.importServer({ name: name || 'Imported Server', directory: dir });
+      navigate(`/servers/${imported.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 640 }}>
+      <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 16, margin: '0 0 16px' }}>CREATE OR IMPORT SERVER</h2>
+      <form className="card" onSubmit={handleCreate} style={{ marginBottom: 16 }}>
+        <div style={{ display: 'grid', gap: 12 }}>
+          <label>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>NAME</div>
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="SMP-MAIN" />
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <label>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>LOADER</div>
+              <select className="select" value={loader} onChange={(e) => setLoader(e.target.value as SupportedLoader)}>
+                <option value="vanilla">Vanilla</option>
+                <option value="paper">Paper</option>
+                <option value="fabric">Fabric</option>
+                <option value="forge">Forge</option>
+                <option value="neoforge">NeoForge</option>
+              </select>
+            </label>
+            <label>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>MINECRAFT VERSION</div>
+              <input className="input" value={mcVersion} onChange={(e) => setMcVersion(e.target.value)} required />
+            </label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <label>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>PORT</div>
+              <input className="input" type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} />
+            </label>
+            <label>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>MAX RAM (MB)</div>
+              <input className="input" type="number" value={ramMaxMb} onChange={(e) => setRamMaxMb(Number(e.target.value))} />
+            </label>
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <input type="checkbox" checked={acceptEula} onChange={(e) => setAcceptEula(e.target.checked)} />
+            Accept Minecraft EULA automatically
+          </label>
+          {error && <div style={{ color: 'var(--status-danger-text)', fontSize: 12 }}>{error}</div>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn btn-primary" type="submit">Create & Download</button>
+            <Link className="btn" to="/">Cancel</Link>
+          </div>
+        </div>
+      </form>
+
+      <div className="card">
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 8 }}>IMPORT EXISTING DIRECTORY</div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {!isDesktop && (
+            <input className="input" value={importDir} onChange={(e) => setImportDir(e.target.value)} placeholder="C:\path\to\server" />
+          )}
+          <button className="btn" type="button" onClick={() => void handleImport()}>
+            {isDesktop ? 'Choose Folder & Import' : 'Import'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ServerWorkspace() {
+  const { id } = useParams<{ id: string }>();
+  const { client, wsClient } = useTalos();
+  const [server, setServer] = useState<ServerDetail | null>(null);
+  const [tab, setTab] = useState<'console' | 'players' | 'mods' | 'files' | 'backups' | 'schedules' | 'settings'>('console');
+  const [logs, setLogs] = useState<string[]>([]);
+  const [filter, setFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL');
+  const [search, setSearch] = useState('');
+  const [cmd, setCmd] = useState('');
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [backups, setBackups] = useState<BackupRecord[]>([]);
+  const [mods, setMods] = useState<InstalledModEntry[]>([]);
+  const [modQuery, setModQuery] = useState('');
+  const [modResults, setModResults] = useState<ModrinthSearchHit[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
+  const [cron, setCron] = useState('0 4 * * *');
+  const [schedAction, setSchedAction] = useState<ScheduleAction>('backup');
+
+  const refresh = async () => {
+    if (!id) return;
+    const s = await client.getServer(id);
+    setServer(s);
+    const l = await client.getLogs(id, 200);
+    setLogs(l.lines ?? []);
+  };
+
+  useEffect(() => {
+    void refresh();
+    if (!id || !wsClient) return;
+    wsClient.connect();
+    wsClient.subscribe(id, ['console', 'telemetry', 'status']);
+    const off = wsClient.onMessage((msg) => {
+      if (msg.serverId !== id) return;
+      if (msg.type === 'console.history' && Array.isArray(msg.lines)) setLogs(msg.lines);
+      if (msg.type === 'console.line' && typeof msg.line === 'string') {
+        setLogs((prev) => [...prev.slice(-1499), msg.line!]);
+      }
+    });
+    return () => {
+      off();
+      wsClient.unsubscribe(id, ['console', 'telemetry', 'status']);
+    };
+  }, [id, client, wsClient]);
+
+  useEffect(() => {
+    if (!id) return;
+    if (tab === 'files') void client.listFiles(id).then((r) => setFiles(r.entries ?? []));
+    if (tab === 'backups') void client.listBackups(id).then((r) => setBackups(r.backups ?? []));
+    if (tab === 'mods') void client.listInstalledMods(id).then((r) => setMods(r.mods ?? []));
+    if (tab === 'schedules') void client.listSchedules(id).then((r) => setSchedules(r.schedules ?? []));
+  }, [id, tab, client]);
+
+  if (!id || !server) return <div style={{ color: 'var(--text-muted)' }}>Loading server…</div>;
+
+  const filteredLogs = logs.filter((line) => {
+    if (filter !== 'ALL' && !line.toUpperCase().includes(filter)) return false;
+    if (search && !line.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
+
+  const sendCommand = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cmd.trim()) return;
+    await client.sendCommand(id, cmd.trim());
+    setCmd('');
+  };
+
+  return (
+    <div>
+      <div className="top-ribbon" style={{ margin: '-20px -20px 16px', width: 'calc(100% + 40px)' }}>
+        <div className="ribbon-stats">
+          <span style={{ fontFamily: 'var(--font-display)', fontSize: 13 }}>{server.name}</span>
+          <span className="ribbon-sep" />
+          <StatusBadge state={server.state} />
+          <span className="ribbon-sep" />
+          <span style={{ color: 'var(--text-muted)' }}>{server.loader.toUpperCase()} {server.mcVersion}</span>
+          <span className="ribbon-sep" />
+          <span style={{ color: 'var(--text-muted)' }}>PORT {server.port}</span>
+        </div>
+        <div className="ribbon-actions">
+          <button className="btn btn-success" onClick={() => void client.power(id, 'start').then(refresh)}>Start</button>
+          <button className="btn" onClick={() => void client.power(id, 'restart').then(refresh)}>Restart</button>
+          <button className="btn" onClick={() => void client.power(id, 'stop').then(refresh)}>Stop</button>
+          <button className="btn btn-danger" onClick={() => void client.power(id, 'kill').then(refresh)}>Kill</button>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
+        {(['console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const).map((t) => (
+          <button key={t} className={`btn ${tab === t ? 'btn-primary' : ''}`} onClick={() => setTab(t)}>
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'console' && (
+        <div>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center' }}>
+            {(['ALL', 'INFO', 'WARN', 'ERROR'] as const).map((lvl) => (
+              <button key={lvl} className={`btn ${filter === lvl ? 'btn-primary' : ''}`} onClick={() => setFilter(lvl)}>
+                {lvl}
+              </button>
+            ))}
+            <input className="input" style={{ maxWidth: 260, marginLeft: 'auto' }} placeholder="Filter logs…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <div className="console-box">
+            {filteredLogs.length === 0 ? (
+              <div style={{ color: 'var(--text-muted)' }}>No log output yet.</div>
+            ) : (
+              filteredLogs.map((line, i) => {
+                const cls = line.includes('ERROR') ? 'console-line-error' : line.includes('WARN') ? 'console-line-warn' : 'console-line-info';
+                return <div key={i} className={cls}>{line}</div>;
+              })
+            )}
+          </div>
+          <form onSubmit={sendCommand} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <input className="input" value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="Type server command…" />
+            <button className="btn btn-primary" type="submit">Send</button>
+          </form>
+        </div>
+      )}
+
+      {tab === 'players' && (
+        <div className="card" style={{ color: 'var(--text-muted)' }}>
+          Players & moderation panel connected to <code>/api/v1/servers/{id}/players</code>.
+        </div>
+      )}
+
+      {tab === 'mods' && (
+        <div style={{ display: 'grid', gap: 12 }}>
+          <div className="card">
+            <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+              <input className="input" value={modQuery} onChange={(e) => setModQuery(e.target.value)} placeholder="Search Modrinth…" />
+              <button className="btn btn-primary" onClick={() => void client.searchModrinth(modQuery, { loader: server.loader, mcVersion: server.mcVersion }).then((r) => setModResults(r.hits))}>
+                Search
+              </button>
+            </div>
+            {modResults.map((hit) => (
+              <div key={hit.project_id} style={{ padding: '6px 0', borderBottom: '1px solid var(--border-hairline)', display: 'flex', justifyContent: 'space-between' }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>{hit.title}</div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{hit.description}</div>
+                </div>
+                <span className="badge">{hit.downloads.toLocaleString()} dl</span>
+              </div>
+            ))}
+          </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 8 }}>INSTALLED</div>
+            <table className="table">
+              <thead><tr><th>File</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {mods.map((m) => (
+                  <tr key={m.filename}>
+                    <td>{m.filename}</td>
+                    <td>{m.enabled ? 'enabled' : 'disabled'}</td>
+                    <td style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn" onClick={() => void client.toggleMod(id, m.filename).then(() => client.listInstalledMods(id).then((r) => setMods(r.mods)))}>Toggle</button>
+                      <button className="btn btn-danger" onClick={() => void client.deleteMod(id, m.filename).then(() => client.listInstalledMods(id).then((r) => setMods(r.mods)))}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'files' && (
+        <div className="card">
+          <table className="table">
+            <thead><tr><th>Name</th><th>Type</th></tr></thead>
+            <tbody>
+              {files.map((f) => (
+                <tr key={f.path}><td>{f.name}</td><td>{f.isDirectory ? 'dir' : 'file'}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === 'backups' && (
+        <div className="card">
+          <div style={{ marginBottom: 10 }}>
+            <button className="btn btn-primary" onClick={() => void client.createBackup(id, 'manual').then(() => client.listBackups(id).then((r) => setBackups(r.backups)))}>
+              + Create Backup
+            </button>
+          </div>
+          <table className="table">
+            <thead><tr><th>ID</th><th>Label</th><th>Size</th><th>Actions</th></tr></thead>
+            <tbody>
+              {backups.map((b) => (
+                <tr key={b.id}>
+                  <td>{b.id}</td>
+                  <td>{b.label ?? '—'}</td>
+                  <td>{(b.size_bytes / (1024 * 1024)).toFixed(2)} MB</td>
+                  <td style={{ display: 'flex', gap: 6 }}>
+                    <button className="btn" onClick={() => void client.restoreBackup(id, b.id)}>Restore</button>
+                    <button className="btn btn-danger" onClick={() => void client.deleteBackup(id, b.id).then(() => client.listBackups(id).then((r) => setBackups(r.backups)))}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === 'schedules' && (
+        <div className="card">
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <input className="input" style={{ maxWidth: 180 }} value={cron} onChange={(e) => setCron(e.target.value)} />
+            <select className="select" style={{ maxWidth: 160 }} value={schedAction} onChange={(e) => setSchedAction(e.target.value as ScheduleAction)}>
+              <option value="backup">backup</option>
+              <option value="restart">restart</option>
+              <option value="start">start</option>
+              <option value="stop">stop</option>
+            </select>
+            <button className="btn btn-primary" onClick={() => void client.createSchedule(id, { cron, action: schedAction }).then(() => client.listSchedules(id).then((r) => setSchedules(r.schedules)))}>
+              Add Schedule
+            </button>
+          </div>
+          <table className="table">
+            <thead><tr><th>Cron</th><th>Action</th><th>Actions</th></tr></thead>
+            <tbody>
+              {schedules.map((s) => (
+                <tr key={s.id}>
+                  <td>{s.cron}</td>
+                  <td>{s.action}</td>
+                  <td>
+                    <button className="btn btn-danger" onClick={() => void client.deleteSchedule(id, s.id).then(() => client.listSchedules(id).then((r) => setSchedules(r.schedules)))}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === 'settings' && (
+        <div className="card" style={{ color: 'var(--text-muted)' }}>
+          Directory: <code>{server.directory}</code>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SettingsPage() {
+  const { client, disconnect, isDesktop } = useTalos();
+  const [config, setConfig] = useState<CoreConfig | null>(null);
+  const [devices, setDevices] = useState<DeviceRecord[]>([]);
+
+  const load = async () => {
+    const [cfg, dev] = await Promise.all([client.getConfig(), client.listDevices()]);
+    setConfig(cfg);
+    setDevices(dev.devices ?? []);
+  };
+
+  useEffect(() => {
+    void load();
+  }, [client]);
+
+  return (
+    <div style={{ display: 'grid', gap: 16, maxWidth: 720 }}>
+      <div className="card">
+        <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 13, margin: '0 0 10px' }}>LAN & NETWORK</h3>
+        {config && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+              LAN listener: {config.lanEnabled ? `ON (port ${config.lanPort})` : 'OFF'}
+            </span>
+            <button className="btn btn-primary" onClick={() => void client.updateConfig({ lanEnabled: !config.lanEnabled }).then(load)}>
+              Toggle LAN
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 13, margin: '0 0 10px' }}>PAIRED DEVICES</h3>
+        <table className="table">
+          <thead><tr><th>ID</th><th>Role</th><th>Actions</th></tr></thead>
+          <tbody>
+            {devices.map((d) => (
+              <tr key={d.id}>
+                <td>{d.id}</td>
+                <td>{d.role}</td>
+                <td>
+                  <button className="btn btn-danger" onClick={() => void client.revokeDevice(d.id).then(load)}>Revoke</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {!isDesktop && (
+        <div>
+          <button className="btn btn-danger" onClick={disconnect}>Disconnect / Unpair</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  const isActive = (p: string) => (location.pathname === p ? 'sidebar-link active' : 'sidebar-link');
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">TALOS</div>
+        <div className="sidebar-section">Overview</div>
+        <Link className={isActive('/')} to="/">Servers</Link>
+        <Link className={isActive('/servers/new')} to="/servers/new">Create / Import</Link>
+        <div className="sidebar-section">System</div>
+        <Link className={isActive('/settings')} to="/settings">LAN & Devices</Link>
+      </aside>
+      <div className="main-area">
+        <main className="content">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+export function App() {
+  const { isAuthenticated } = useTalos();
+
+  return (
+    <Routes>
+      <Route path="/pair" element={<PairPage />} />
+      <Route
+        path="/*"
+        element={
+          isAuthenticated ? (
+            <Shell>
+              <Routes>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/servers/new" element={<CreateServerPage />} />
+                <Route path="/servers/:id" element={<ServerWorkspace />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Shell>
+          ) : (
+            <Navigate to="/pair" replace />
+          )
+        }
+      />
+    </Routes>
+  );
+}

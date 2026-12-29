@@ -16,9 +16,9 @@ function getDefaultDataDir(): string {
   if (process.env.TALOS_DATA_DIR) return path.resolve(process.env.TALOS_DATA_DIR);
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming');
-    return path.join(appData, 'talos');
+    return path.join(appData, 'Talos-Console');
   }
-  return path.join(os.homedir(), '.talos');
+  return path.join(os.homedir(), '.talos-console');
 }
 
 function getDefaultSocketPath(): string {

@@ -33,9 +33,9 @@ export function resolveDataDir(argv: string[] = process.argv.slice(2)): string {
   }
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming');
-    return path.join(appData, 'talos');
+    return path.join(appData, 'Talos-Console');
   }
-  return path.join(os.homedir(), '.talos');
+  return path.join(os.homedir(), '.talos-console');
 }
 
 export function ensureDataDirectories(dataDir: string): {
