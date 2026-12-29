@@ -301,10 +301,14 @@ function CreateServerPage() {
 }
 
 function ServerWorkspace() {
-  const { id } = useParams<{ id: string }>();
+  const { id, tab: rawTab } = useParams<{ id: string; tab?: string }>();
   const { client, wsClient } = useTalos();
   const [server, setServer] = useState<ServerDetail | null>(null);
-  const [tab, setTab] = useState<'console' | 'players' | 'mods' | 'files' | 'backups' | 'schedules' | 'settings'>('console');
+  const validTabs = ['dashboard', 'console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
+  type TabName = (typeof validTabs)[number];
+  const tab: TabName = validTabs.includes((rawTab ?? 'console') as TabName)
+    ? ((rawTab ?? 'console') as TabName)
+    : 'console';
   const [logs, setLogs] = useState<string[]>([]);
   const [filter, setFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL');
   const [search, setSearch] = useState('');
@@ -387,13 +391,22 @@ function ServerWorkspace() {
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-        {(['console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const).map((t) => (
-          <button key={t} className={`btn ${tab === t ? 'btn-primary' : ''}`} onClick={() => setTab(t)}>
-            {t}
-          </button>
-        ))}
-      </div>
+      {tab === 'dashboard' && (
+        <div className="grid-cards">
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>STATUS</div>
+            <StatusBadge state={server.state} />
+          </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>LOADER</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>{server.loader.toUpperCase()} {server.mcVersion}</div>
+          </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>PORT</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>{server.port}</div>
+          </div>
+        </div>
+      )}
 
       {tab === 'console' && (
         <div>
@@ -606,18 +619,65 @@ function SettingsPage() {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
+  const { client } = useTalos();
   const location = useLocation();
+  const [servers, setServers] = useState<ServerSummary[]>([]);
+
+  useEffect(() => {
+    client.listServers().then((res) => setServers(res.servers)).catch(() => {});
+  }, [client, location.pathname]);
+
+  const matchServer = location.pathname.match(/^\/servers\/([^/]+)/);
+  const currentServerId = matchServer && matchServer[1] !== 'new' ? matchServer[1] : servers[0]?.id;
   const isActive = (p: string) => (location.pathname === p ? 'sidebar-link active' : 'sidebar-link');
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">TALOS</div>
-        <div className="sidebar-section">Overview</div>
-        <Link className={isActive('/')} to="/">Servers</Link>
-        <Link className={isActive('/servers/new')} to="/servers/new">Create / Import</Link>
-        <div className="sidebar-section">System</div>
-        <Link className={isActive('/settings')} to="/settings">LAN & Devices</Link>
+
+        <div style={{ padding: '6px 0' }}>
+          <Link className={isActive('/servers/new')} to="/servers/new">+ Add Server</Link>
+          <Link className={isActive('/')} to="/">Servers</Link>
+          {servers.length > 0 && (
+            <div style={{ paddingLeft: 10 }}>
+              {servers.map((s) => {
+                const target = `/servers/${s.id}/console`;
+                const selected = location.pathname.startsWith(`/servers/${s.id}`);
+                const dotColor = s.state === 'running' ? 'var(--status-online)' : s.state === 'crashed' ? 'var(--status-danger)' : 'var(--text-muted)';
+                return (
+                  <Link
+                    key={s.id}
+                    to={target}
+                    className={`sidebar-link ${selected ? 'active' : ''}`}
+                    style={{ fontSize: 11, padding: '5px 12px', gap: 8, justifyContent: 'flex-start' }}
+                  >
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div style={{ borderTop: '1px solid var(--border-hairline)', margin: '6px 12px' }} />
+
+        {currentServerId && (
+          <div style={{ padding: '4px 0' }}>
+            <Link className={isActive(`/servers/${currentServerId}/dashboard`)} to={`/servers/${currentServerId}/dashboard`}>Dashboard</Link>
+            <Link className={location.pathname === `/servers/${currentServerId}/console` || location.pathname === `/servers/${currentServerId}` ? 'sidebar-link active' : 'sidebar-link'} to={`/servers/${currentServerId}/console`}>Console</Link>
+            <Link className={isActive(`/servers/${currentServerId}/players`)} to={`/servers/${currentServerId}/players`}>Players</Link>
+            <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>Mods</Link>
+            <Link className={isActive(`/servers/${currentServerId}/files`)} to={`/servers/${currentServerId}/files`}>Files</Link>
+            <Link className={isActive(`/servers/${currentServerId}/settings`)} to={`/servers/${currentServerId}/settings`}>Settings</Link>
+            <Link className={isActive(`/servers/${currentServerId}/backups`)} to={`/servers/${currentServerId}/backups`}>Backups</Link>
+          </div>
+        )}
+
+        <div style={{ marginTop: 'auto', borderTop: '1px solid var(--border-hairline)', padding: '6px 0' }}>
+          <Link className={isActive('/settings')} to="/settings">Talos Settings</Link>
+        </div>
       </aside>
       <div className="main-area">
         <main className="content">{children}</main>
@@ -641,6 +701,7 @@ export function App() {
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/servers/new" element={<CreateServerPage />} />
                 <Route path="/servers/:id" element={<ServerWorkspace />} />
+                <Route path="/servers/:id/:tab" element={<ServerWorkspace />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
