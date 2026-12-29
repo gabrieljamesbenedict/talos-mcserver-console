@@ -10,7 +10,10 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace=@talos/core",
+    "dev": "concurrently -n core,cli,web -c yellow,cyan,magenta \"npm run dev --workspace=@talos/core\" \"tsc -w --preserveWatchOutput -p apps/cli/tsconfig.json\" \"npm run dev --workspace=@talos/web\"",
+    "dev:core": "npm run dev --workspace=@talos/core",
+    "dev:cli": "tsc -w --preserveWatchOutput -p apps/cli/tsconfig.json",
+    "dev:web": "npm run dev --workspace=@talos/web",
     "build": "npm run build --workspaces --if-present",
     "cli": "npm run start --workspace=@talos/cli --",
     "typecheck": "npm run typecheck --workspaces --if-present"
@@ -29,5 +32,8 @@
   "bugs": {
     "url": "https://github.com/gabrieljamesbenedict/talos-mcserver-console/issues"
   },
-  "homepage": "https://github.com/gabrieljamesbenedict/talos-mcserver-console#readme"
+  "homepage": "https://github.com/gabrieljamesbenedict/talos-mcserver-console#readme",
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
 }
