@@ -1,0 +1,44 @@
+:root {
+  /* Backgrounds — warm industrial charcoal-bronze (from Penpot: Talos Console) */
+  --bg-canvas: #0e0d0c;
+  --bg-base: #121110;
+  --bg-surface: #151412;
+  --bg-panel: #181715;
+  --bg-elevated: #1b1916;
+
+  /* 1px Hairline borders */
+  --border-hairline: #2a2724;
+  --border-strong: #332e29;
+
+  /* Text hierarchy */
+  --text-primary: #e6e2da;
+  --text-secondary: #b5aea3;
+  --text-muted: #8f887d;
+
+  /* Primary accent (Talos bronze) */
+  --accent: #c88a4b;
+  --accent-soft: #e5c287;
+  --accent-bg: #231e18;
+
+  /* Semantic status */
+  --status-online: #5fa876;
+  --status-online-bg: #142119;
+  --status-info: #7fa8c4;
+  --status-warn: #d49b4b;
+  --status-warn-bg: #241c11;
+  --status-danger: #c95b50;
+  --status-danger-border: #4a2b28;
+  --status-danger-bg: #231514;
+  --status-danger-text: #e2958d;
+
+  /* Typography */
+  --font-display: 'Archivo', system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Layout */
+  --sidebar-width: 240px;
+  --topbar-height: 48px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+}
