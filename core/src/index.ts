@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import Fastify from 'fastify';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   ensureDataDirectories,
   getDefaultSocketPath,
@@ -9,15 +11,21 @@ import {
 } from './config.js';
 import { initDatabase, reconcileServerStates } from './db.js';
 import { discoverJavaRuntimes, type JavaRuntime } from './java.js';
+import { ProcessManager, type ServerRow } from './processManager.js';
+import { WsHub } from './wsHub.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
 
 interface CoreContext {
   dataDir: string;
+  serversDir: string;
+  backupsDir: string;
   config: CoreConfig;
   javaRuntimes: JavaRuntime[];
   db: ReturnType<typeof initDatabase>;
+  pm: ProcessManager;
+  wsHub: WsHub;
 }
 
 function sendError(
@@ -30,6 +38,33 @@ function sendError(
   return reply.code(status).send({
     error: { code, message, ...(details ? { details } : {}) },
   });
+}
+
+function formatServerSummary(row: ServerRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    loader: row.loader,
+    mcVersion: row.mc_version,
+    port: row.port,
+    state: row.state,
+    ramMinMb: row.ram_min_mb,
+    ramMaxMb: row.ram_max_mb,
+  };
+}
+
+function formatServerDetail(row: ServerRow) {
+  return {
+    ...formatServerSummary(row),
+    directory: row.directory,
+    javaPath: row.java_path,
+    jvmPreset: row.jvm_preset,
+    autoStart: row.auto_start === 1,
+    autoRestart: row.auto_restart === 1,
+    idleSleepMinutes: row.idle_sleep_minutes,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 export function buildServer(ctx: CoreContext) {
@@ -49,11 +84,176 @@ export function buildServer(ctx: CoreContext) {
     runtimes: ctx.javaRuntimes,
   }));
 
+  // --- Servers CRUD ---
   app.get('/api/v1/servers', async () => {
     const rows = ctx.db
-      .prepare('SELECT id, name, loader, mc_version, port, state FROM servers ORDER BY created_at DESC')
-      .all();
-    return { servers: rows };
+      .prepare('SELECT * FROM servers ORDER BY created_at DESC')
+      .all() as unknown as ServerRow[];
+    return { servers: rows.map(formatServerSummary) };
+  });
+
+  app.post('/api/v1/servers', async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      name?: string;
+      loader?: string;
+      mcVersion?: string;
+      port?: number;
+      ramMinMb?: number;
+      ramMaxMb?: number;
+      acceptEula?: boolean;
+    };
+    if (!body.name || !body.name.trim()) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'Server name is required');
+    }
+    const id = `srv_${crypto.randomBytes(6).toString('hex')}`;
+    const loader = body.loader ?? 'vanilla';
+    const mcVersion = body.mcVersion ?? '1.21.4';
+    const port = typeof body.port === 'number' ? body.port : 25565;
+    const ramMinMb = typeof body.ramMinMb === 'number' ? body.ramMinMb : 1024;
+    const ramMaxMb = typeof body.ramMaxMb === 'number' ? body.ramMaxMb : 2048;
+    const directory = path.join(ctx.serversDir, id);
+    const now = new Date().toISOString();
+
+    fs.mkdirSync(directory, { recursive: true });
+    if (body.acceptEula) {
+      fs.writeFileSync(path.join(directory, 'eula.txt'), 'eula=true\n', 'utf8');
+    }
+
+    ctx.db
+      .prepare(
+        `INSERT INTO servers (id, name, loader, mc_version, directory, port, ram_min_mb, ram_max_mb, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stopped', ?, ?)`,
+      )
+      .run(id, body.name.trim(), loader, mcVersion, directory, port, ramMinMb, ramMaxMb, now, now);
+
+    const row = ctx.pm.getServer(id)!;
+    return reply.code(202).send(formatServerDetail(row));
+  });
+
+  app.post('/api/v1/servers/import', async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      name?: string;
+      directory?: string;
+      loader?: string;
+      mcVersion?: string;
+      port?: number;
+    };
+    if (!body.name?.trim() || !body.directory?.trim()) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'name and directory are required');
+    }
+    const resolvedDir = path.resolve(body.directory);
+    if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
+      return sendError(reply, 400, 'INVALID_DIRECTORY', `Directory does not exist: ${resolvedDir}`);
+    }
+    const existing = ctx.db.prepare('SELECT id FROM servers WHERE directory = ?').get(resolvedDir);
+    if (existing) {
+      return sendError(reply, 409, 'SERVER_EXISTS', 'A server using this directory is already registered');
+    }
+    const id = `srv_${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    ctx.db
+      .prepare(
+        `INSERT INTO servers (id, name, loader, mc_version, directory, port, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'stopped', ?, ?)`,
+      )
+      .run(id, body.name.trim(), body.loader ?? 'custom', body.mcVersion ?? 'unknown', resolvedDir, body.port ?? 25565, now, now);
+    return reply.code(201).send(formatServerDetail(ctx.pm.getServer(id)!));
+  });
+
+  app.get('/api/v1/servers/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    return formatServerDetail(row);
+  });
+
+  app.patch('/api/v1/servers/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as {
+      name?: string;
+      port?: number;
+      ramMinMb?: number;
+      ramMaxMb?: number;
+      javaPath?: string | null;
+      jvmPreset?: string;
+      autoStart?: boolean;
+      autoRestart?: boolean;
+      idleSleepMinutes?: number;
+    };
+    const now = new Date().toISOString();
+    ctx.db
+      .prepare(
+        `UPDATE servers SET
+          name = ?, port = ?, ram_min_mb = ?, ram_max_mb = ?, java_path = ?,
+          jvm_preset = ?, auto_start = ?, auto_restart = ?, idle_sleep_minutes = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        body.name ?? row.name,
+        body.port ?? row.port,
+        body.ramMinMb ?? row.ram_min_mb,
+        body.ramMaxMb ?? row.ram_max_mb,
+        body.javaPath !== undefined ? body.javaPath : row.java_path,
+        body.jvmPreset ?? row.jvm_preset,
+        body.autoStart !== undefined ? (body.autoStart ? 1 : 0) : row.auto_start,
+        body.autoRestart !== undefined ? (body.autoRestart ? 1 : 0) : row.auto_restart,
+        body.idleSleepMinutes ?? row.idle_sleep_minutes,
+        now,
+        id,
+      );
+    return formatServerDetail(ctx.pm.getServer(id)!);
+  });
+
+  app.delete('/api/v1/servers/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { deleteFiles } = (req.query ?? {}) as { deleteFiles?: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    if (row.state === 'running' || row.state === 'starting' || row.state === 'stopping') {
+      return sendError(reply, 409, 'SERVER_RUNNING', 'Stop the server before deleting it');
+    }
+    ctx.db.prepare('DELETE FROM servers WHERE id = ?').run(id);
+    if (deleteFiles === 'true' && fs.existsSync(row.directory)) {
+      fs.rmSync(row.directory, { recursive: true, force: true });
+    }
+    return reply.code(204).send();
+  });
+
+  app.post('/api/v1/servers/:id/power', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { action?: 'start' | 'stop' | 'restart' | 'kill' | 'wake' };
+    if (!body.action || !['start', 'stop', 'restart', 'kill', 'wake'].includes(body.action)) {
+      return sendError(reply, 400, 'INVALID_ACTION', 'action must be one of start, stop, restart, kill, wake');
+    }
+    const result = await ctx.pm.power(id, body.action);
+    if (!result.ok) {
+      return sendError(reply, result.status, result.code, result.message);
+    }
+    return reply.code(202).send({ serverId: id, state: result.state });
+  });
+
+  app.post('/api/v1/servers/:id/command', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { command?: string };
+    if (!body.command || !body.command.trim()) {
+      return sendError(reply, 400, 'INVALID_COMMAND', 'command is required');
+    }
+    const result = ctx.pm.sendCommand(id, body.command);
+    if (!result.ok) {
+      return sendError(reply, 409, 'SERVER_NOT_RUNNING', result.error ?? 'Server not running');
+    }
+    return reply.code(202).send({ ok: true });
+  });
+
+  app.get('/api/v1/servers/:id/logs', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const query = (req.query ?? {}) as { lines?: string };
+    const limit = Math.min(Math.max(Number(query.lines ?? 200) || 200, 1), 2000);
+    return { lines: ctx.pm.getConsoleHistory(id, limit) };
   });
 
   app.post('/api/v1/pair/start', async (_req, reply) => {
@@ -68,20 +268,41 @@ export function buildServer(ctx: CoreContext) {
 }
 
 async function main() {
-  const dataDir = resolveDataDir();
-  ensureDataDirectories(dataDir);
+  const { dataDir, serversDir, backupsDir } = ensureDataDirectories(resolveDataDir());
   const config = loadConfig(dataDir);
   const db = initDatabase(dataDir);
   const reconciled = reconcileServerStates(db);
   const javaRuntimes = discoverJavaRuntimes();
 
-  const app = buildServer({ dataDir, config, javaRuntimes, db });
+  let wsHub!: WsHub;
+  const pm = new ProcessManager(db, {
+    emitState: (serverId, previousState, state, reason, exitCode) => {
+      wsHub.broadcast(serverId, 'state', 'server.state', { previousState, state, reason, exitCode });
+    },
+    emitLine: (serverId, line) => {
+      wsHub.broadcast(serverId, 'console', 'console.line', line);
+    },
+    emitPlayer: (serverId, action, player, playersOnline) => {
+      wsHub.broadcast(serverId, 'players', 'player.event', { action, player, uuid: null, playersOnline });
+    },
+    emitCrash: (serverId, exitCode, autoRestarting, attempt, diagnosis) => {
+      wsHub.broadcast(serverId, 'alerts', 'crash.detected', { exitCode, autoRestarting, attempt, diagnosis });
+    },
+  });
+
+  wsHub = new WsHub({
+    getConsoleHistory: (serverId) => pm.getConsoleHistory(serverId, 200),
+    onConsoleInput: (serverId, command) => pm.sendCommand(serverId, command),
+  });
+
+  const app = buildServer({ dataDir, serversDir, backupsDir, config, javaRuntimes, db, pm, wsHub });
   const socketPath = getDefaultSocketPath(dataDir);
 
   if (process.platform !== 'win32' && fs.existsSync(socketPath)) {
     fs.unlinkSync(socketPath);
   }
 
+  wsHub.attachToServer(app.server, true);
   await app.listen({ path: socketPath });
   if (process.platform !== 'win32') {
     fs.chmodSync(socketPath, 0o600);
@@ -94,6 +315,8 @@ async function main() {
 
   const shutdown = async () => {
     app.log.info('Shutting down talos-core...');
+    await pm.stopAll();
+    wsHub.closeAll();
     await app.close();
     db.close();
     if (process.platform !== 'win32' && fs.existsSync(socketPath)) {
