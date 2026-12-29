@@ -306,9 +306,9 @@ function ServerWorkspace() {
   const [server, setServer] = useState<ServerDetail | null>(null);
   const validTabs = ['dashboard', 'console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
   type TabName = (typeof validTabs)[number];
-  const tab: TabName = validTabs.includes((rawTab ?? 'console') as TabName)
-    ? ((rawTab ?? 'console') as TabName)
-    : 'console';
+  const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
+    ? ((rawTab ?? 'dashboard') as TabName)
+    : 'dashboard';
   const [logs, setLogs] = useState<string[]>([]);
   const [filter, setFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL');
   const [search, setSearch] = useState('');
@@ -642,7 +642,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           {servers.length > 0 && (
             <div style={{ paddingLeft: 10 }}>
               {servers.map((s) => {
-                const target = `/servers/${s.id}/console`;
+                const target = `/servers/${s.id}/dashboard`;
                 const selected = location.pathname.startsWith(`/servers/${s.id}`);
                 const dotColor = s.state === 'running' ? 'var(--status-online)' : s.state === 'crashed' ? 'var(--status-danger)' : 'var(--text-muted)';
                 return (
@@ -665,8 +665,8 @@ function Shell({ children }: { children: React.ReactNode }) {
 
         {currentServerId && (
           <div style={{ padding: '4px 0' }}>
-            <Link className={isActive(`/servers/${currentServerId}/dashboard`)} to={`/servers/${currentServerId}/dashboard`}>Dashboard</Link>
-            <Link className={location.pathname === `/servers/${currentServerId}/console` || location.pathname === `/servers/${currentServerId}` ? 'sidebar-link active' : 'sidebar-link'} to={`/servers/${currentServerId}/console`}>Console</Link>
+            <Link className={location.pathname === `/servers/${currentServerId}/dashboard` || location.pathname === `/servers/${currentServerId}` ? 'sidebar-link active' : 'sidebar-link'} to={`/servers/${currentServerId}/dashboard`}>Dashboard</Link>
+            <Link className={isActive(`/servers/${currentServerId}/console`)} to={`/servers/${currentServerId}/console`}>Console</Link>
             <Link className={isActive(`/servers/${currentServerId}/players`)} to={`/servers/${currentServerId}/players`}>Players</Link>
             <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>Mods</Link>
             <Link className={isActive(`/servers/${currentServerId}/files`)} to={`/servers/${currentServerId}/files`}>Files</Link>
