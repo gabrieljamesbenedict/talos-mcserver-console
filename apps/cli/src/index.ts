@@ -214,7 +214,76 @@ async function main() {
       return;
     }
 
-    console.error(`Unknown command: ${command}. Available: info, daemon run, server <list|create|import|start|stop|restart|kill|wake|delete>, logs <id>`);
+    if (command === 'status') {
+      const id = positional[1];
+      const res = await requestJson(target, 'GET', id ? `/api/v1/servers/${encodeURIComponent(id)}` : '/api/v1/servers');
+      handleResponse(res, jsonMode);
+      return;
+    }
+
+    if (command === 'config') {
+      const id = positional[1];
+      const action = positional[2];
+      if (!id || !['get', 'set'].includes(action ?? '')) {
+        console.error('Usage: talos config <id> get [key] | set <key> <value>');
+        process.exit(1);
+      }
+      if (action === 'get') {
+        const res = await requestJson(target, 'GET', `/api/v1/servers/${encodeURIComponent(id)}/properties`);
+        if (res.status >= 400) {
+          handleResponse(res, jsonMode);
+          return;
+        }
+        const key = positional[3];
+        const props = (res.body as { properties?: Record<string, unknown> })?.properties ?? {};
+        handleResponse({ status: 200, body: key ? { [key]: props[key] } : { properties: props } }, jsonMode);
+        return;
+      }
+      const key = positional[3];
+      const rawVal = positional[4];
+      if (!key || rawVal === undefined) {
+        console.error('Usage: talos config <id> set <key> <value>');
+        process.exit(1);
+      }
+      const val = rawVal === 'true' ? true : rawVal === 'false' ? false : /^-?\d+$/.test(rawVal) ? Number(rawVal) : rawVal;
+      const res = await requestJson(target, 'PUT', `/api/v1/servers/${encodeURIComponent(id)}/properties`, {
+        properties: { [key]: val },
+      });
+      handleResponse(res, jsonMode);
+      return;
+    }
+
+    if (command === 'players') {
+      const id = positional[1];
+      const action = positional[2] ?? 'list';
+      if (!id) {
+        console.error('Usage: talos players <id> list | whitelist add|rm <name> | op|deop <name>');
+        process.exit(1);
+      }
+      if (action === 'list') {
+        const res = await requestJson(target, 'GET', `/api/v1/servers/${encodeURIComponent(id)}/players`);
+        handleResponse(res, jsonMode);
+        return;
+      }
+      if (action === 'whitelist' && (positional[3] === 'add' || positional[3] === 'rm') && positional[4]) {
+        const res =
+          positional[3] === 'add'
+            ? await requestJson(target, 'POST', `/api/v1/servers/${encodeURIComponent(id)}/players/whitelist`, { name: positional[4] })
+            : await requestJson(target, 'DELETE', `/api/v1/servers/${encodeURIComponent(id)}/players/whitelist/${encodeURIComponent(positional[4])}`);
+        handleResponse(res, jsonMode);
+        return;
+      }
+      if ((action === 'op' || action === 'deop') && positional[3]) {
+        const res =
+          action === 'op'
+            ? await requestJson(target, 'POST', `/api/v1/servers/${encodeURIComponent(id)}/players/ops`, { name: positional[3], level: 4 })
+            : await requestJson(target, 'DELETE', `/api/v1/servers/${encodeURIComponent(id)}/players/ops/${encodeURIComponent(positional[3])}`);
+        handleResponse(res, jsonMode);
+        return;
+      }
+    }
+
+    console.error(`Unknown command: ${command}. Available: info, daemon run, status, server, logs, config, players`);
     process.exit(1);
   } catch (err) {
     console.error(`talos-cli: Core daemon unreachable (${err instanceof Error ? err.message : String(err)})`);

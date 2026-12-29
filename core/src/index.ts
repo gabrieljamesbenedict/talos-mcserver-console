@@ -12,6 +12,9 @@ import {
 import { initDatabase, reconcileServerStates } from './db.js';
 import { discoverJavaRuntimes, type JavaRuntime } from './java.js';
 import { ProcessManager, type ServerRow } from './processManager.js';
+import { addPlayerEntry, getPlayerLists, removePlayerEntry, type PlayerListName } from './players.js';
+import { readServerProperties, writeServerProperties, type PropertyValue } from './properties.js';
+import { startTelemetrySampler } from './telemetry.js';
 import { WsHub } from './wsHub.js';
 
 export const CORE_VERSION = '0.1.0';
@@ -256,6 +259,66 @@ export function buildServer(ctx: CoreContext) {
     return { lines: ctx.pm.getConsoleHistory(id, limit) };
   });
 
+  // --- Properties ---
+  app.get('/api/v1/servers/:id/properties', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    return { properties: readServerProperties(row.directory) };
+  });
+
+  app.put('/api/v1/servers/:id/properties', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { properties?: Record<string, PropertyValue> };
+    if (!body.properties || typeof body.properties !== 'object') {
+      return sendError(reply, 400, 'INVALID_INPUT', 'properties object is required');
+    }
+    return writeServerProperties(row.directory, body.properties);
+  });
+
+  // --- Players ---
+  app.get('/api/v1/servers/:id/players', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    return getPlayerLists(row.directory, ctx.pm.getPlayersOnline(id));
+  });
+
+  app.post('/api/v1/servers/:id/players/:list', async (req, reply) => {
+    const { id, list } = req.params as { id: string; list: string };
+    if (!['whitelist', 'ops', 'banned-players', 'banned-ips'].includes(list)) {
+      return sendError(reply, 400, 'INVALID_LIST', 'Invalid player list');
+    }
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { name?: string; ip?: string; reason?: string; level?: number };
+    const entries = addPlayerEntry(row.directory, list as PlayerListName, body);
+    return { list, entries };
+  });
+
+  app.delete('/api/v1/servers/:id/players/:list/:identifier', async (req, reply) => {
+    const { id, list, identifier } = req.params as { id: string; list: string; identifier: string };
+    if (!['whitelist', 'ops', 'banned-players', 'banned-ips'].includes(list)) {
+      return sendError(reply, 400, 'INVALID_LIST', 'Invalid player list');
+    }
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const entries = removePlayerEntry(row.directory, list as PlayerListName, decodeURIComponent(identifier));
+    return { list, entries };
+  });
+
+  app.post('/api/v1/servers/:id/players/kick', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { player?: string; reason?: string };
+    if (!body.player) return sendError(reply, 400, 'INVALID_INPUT', 'player is required');
+    const cmd = body.reason ? `kick ${body.player} ${body.reason}` : `kick ${body.player}`;
+    const result = ctx.pm.sendCommand(id, cmd);
+    if (!result.ok) return sendError(reply, 409, 'SERVER_NOT_RUNNING', result.error ?? 'Server not running');
+    return reply.code(202).send({ ok: true });
+  });
+
   app.post('/api/v1/pair/start', async (_req, reply) => {
     return sendError(reply, 501, 'NOT_IMPLEMENTED', 'Pairing is implemented in Slice 4');
   });
@@ -313,8 +376,11 @@ async function main() {
     'talos-core bootstrap complete',
   );
 
+  const telemetryTimer = startTelemetrySampler(db, pm, wsHub, 2000);
+
   const shutdown = async () => {
     app.log.info('Shutting down talos-core...');
+    clearInterval(telemetryTimer);
     await pm.stopAll();
     wsHub.closeAll();
     await app.close();
