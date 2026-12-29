@@ -1,7 +1,61 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import dgram from 'node:dgram';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+
+const DISCOVERY_PORT = 45890;
+const DISCOVERY_PROBE = 'TALOS_DISCOVER';
+
+export interface DiscoveredCore {
+  name: string;
+  version: string;
+  host: string;
+  port: number;
+  url: string;
+}
+
+function discoverCoresOnLan(timeoutMs = 1500): Promise<DiscoveredCore[]> {
+  return new Promise((resolve) => {
+    const found = new Map<string, DiscoveredCore>();
+    const socket = dgram.createSocket('udp4');
+
+    const finish = () => {
+      try { socket.close(); } catch { /* ignore */ }
+      resolve([...found.values()]);
+    };
+
+    socket.on('message', (msg, rinfo) => {
+      try {
+        const data = JSON.parse(msg.toString('utf8')) as {
+          type?: string;
+          name?: string;
+          version?: string;
+          port?: number;
+        };
+        if (data.type !== 'TALOS_CORE' || typeof data.port !== 'number') return;
+        const url = `http://${rinfo.address}:${data.port}`;
+        found.set(url, {
+          name: data.name ?? rinfo.address,
+          version: data.version ?? 'unknown',
+          host: rinfo.address,
+          port: data.port,
+          url,
+        });
+      } catch {
+        // Ignore malformed packets
+      }
+    });
+
+    socket.on('error', () => finish());
+    socket.bind(0, () => {
+      socket.setBroadcast(true);
+      const probe = Buffer.from(DISCOVERY_PROBE, 'utf8');
+      socket.send(probe, DISCOVERY_PORT, '255.255.255.255');
+      setTimeout(finish, timeoutMs);
+    });
+  });
+}
 
 function getSocketPath(): string {
   if (process.env.TALOS_SOCKET) return process.env.TALOS_SOCKET;
@@ -78,6 +132,10 @@ ipcMain.handle('talos:openExternal', async (_event, url: string) => {
   if (/^https?:\/\//i.test(url)) {
     await shell.openExternal(url);
   }
+});
+
+ipcMain.handle('talos:discoverCores', async (_event, timeoutMs?: number) => {
+  return discoverCoresOnLan(typeof timeoutMs === 'number' ? timeoutMs : 1500);
 });
 
 app.whenReady().then(() => {

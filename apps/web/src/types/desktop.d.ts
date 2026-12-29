@@ -1,3 +1,11 @@
+export interface DiscoveredCore {
+  name: string;
+  version: string;
+  host: string;
+  port: number;
+  url: string;
+}
+
 export interface TalosDesktopBridge {
   ipcRequest: (
     method: string,
@@ -6,6 +14,7 @@ export interface TalosDesktopBridge {
   ) => Promise<{ status: number; data: unknown }>;
   pickDirectory: () => Promise<string | null>;
   openExternal: (url: string) => Promise<void>;
+  discoverCores: (timeoutMs?: number) => Promise<DiscoveredCore[]>;
 }
 
 declare global {

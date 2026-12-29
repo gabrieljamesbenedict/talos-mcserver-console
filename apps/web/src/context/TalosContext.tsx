@@ -7,8 +7,10 @@ interface TalosContextValue {
   baseUrl: string;
   token: string | null;
   isDesktop: boolean;
+  mode: 'local' | 'remote';
   isAuthenticated: boolean;
   connect: (baseUrl: string, token: string) => void;
+  useLocal: () => void;
   disconnect: () => void;
 }
 
@@ -16,34 +18,46 @@ const TalosContext = createContext<TalosContextValue | null>(null);
 
 const STORAGE_URL = 'talos.baseUrl';
 const STORAGE_TOKEN = 'talos.token';
+const STORAGE_MODE = 'talos.mode';
 
 export function TalosProvider({ children }: { children: React.ReactNode }) {
   const isDesktop = typeof window !== 'undefined' && Boolean(window.talosDesktop);
+  const [mode, setMode] = useState<'local' | 'remote'>(() => {
+    if (!isDesktop) return 'remote';
+    return localStorage.getItem(STORAGE_MODE) === 'remote' ? 'remote' : 'local';
+  });
   const [baseUrl, setBaseUrl] = useState<string>(
     () => localStorage.getItem(STORAGE_URL) ?? (typeof window !== 'undefined' ? window.location.origin : ''),
   );
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(STORAGE_TOKEN));
 
   const client = useMemo(() => {
-    if (isDesktop && window.talosDesktop) {
+    if (isDesktop && mode === 'local' && window.talosDesktop) {
       return new TalosClient({
         transport: (method, path, body) => window.talosDesktop!.ipcRequest(method, path, body),
       });
     }
     return new TalosClient({ baseUrl, token });
-  }, [isDesktop, baseUrl, token]);
+  }, [isDesktop, mode, baseUrl, token]);
 
   const wsClient = useMemo(() => {
-    if (isDesktop || !baseUrl || !token) return null;
+    if ((isDesktop && mode === 'local') || !baseUrl || !token) return null;
     return new TalosWsClient({ baseUrl, token });
-  }, [isDesktop, baseUrl, token]);
+  }, [isDesktop, mode, baseUrl, token]);
 
   const connect = (nextUrl: string, nextToken: string) => {
     const clean = nextUrl.replace(/\/$/, '');
+    localStorage.setItem(STORAGE_MODE, 'remote');
     localStorage.setItem(STORAGE_URL, clean);
     localStorage.setItem(STORAGE_TOKEN, nextToken);
+    setMode('remote');
     setBaseUrl(clean);
     setToken(nextToken);
+  };
+
+  const useLocal = () => {
+    localStorage.setItem(STORAGE_MODE, 'local');
+    setMode('local');
   };
 
   const disconnect = () => {
@@ -52,10 +66,10 @@ export function TalosProvider({ children }: { children: React.ReactNode }) {
     wsClient?.disconnect();
   };
 
-  const isAuthenticated = isDesktop || Boolean(token);
+  const isAuthenticated = (isDesktop && mode === 'local') || Boolean(token);
 
   return (
-    <TalosContext.Provider value={{ client, wsClient, baseUrl, token, isDesktop, isAuthenticated, connect, disconnect }}>
+    <TalosContext.Provider value={{ client, wsClient, baseUrl, token, isDesktop, mode, isAuthenticated, connect, useLocal, disconnect }}>
       {children}
     </TalosContext.Provider>
   );
