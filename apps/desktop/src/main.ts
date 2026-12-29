@@ -60,7 +60,7 @@ function discoverCoresOnLan(timeoutMs = 1500): Promise<DiscoveredCore[]> {
 function getSocketPath(): string {
   if (process.env.TALOS_SOCKET) return process.env.TALOS_SOCKET;
   if (process.platform === 'win32') return '\\\\.\\pipe\\talos-core';
-  const base = process.env.TALOS_DATA_DIR ?? path.join(os.homedir(), '.talos');
+  const base = process.env.TALOS_DATA_DIR ?? path.join(os.homedir(), '.talos-console');
   return path.join(base, 'core.sock');
 }
 
