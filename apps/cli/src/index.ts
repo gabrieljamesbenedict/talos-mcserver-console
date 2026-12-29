@@ -283,7 +283,24 @@ async function main() {
       }
     }
 
-    console.error(`Unknown command: ${command}. Available: info, daemon run, status, server, logs, config, players`);
+    if (command === 'pair') {
+      if (subcommand === 'list') {
+        const res = await requestJson(target, 'GET', '/api/v1/devices');
+        handleResponse(res, jsonMode);
+        return;
+      }
+      if (subcommand === 'revoke' && positional[2]) {
+        const res = await requestJson(target, 'DELETE', `/api/v1/devices/${encodeURIComponent(positional[2])}`);
+        handleResponse(res, jsonMode);
+        return;
+      }
+      const role = getFlag(args, '--role') ?? 'friend';
+      const res = await requestJson(target, 'POST', '/api/v1/pair/start', { role });
+      handleResponse(res, jsonMode);
+      return;
+    }
+
+    console.error(`Unknown command: ${command}. Available: info, daemon run, status, server, logs, config, players, pair`);
     process.exit(1);
   } catch (err) {
     console.error(`talos-cli: Core daemon unreachable (${err instanceof Error ? err.message : String(err)})`);
