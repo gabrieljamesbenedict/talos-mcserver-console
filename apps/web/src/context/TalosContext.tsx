@@ -29,7 +29,11 @@ export function TalosProvider({ children }: { children: React.ReactNode }) {
     return localStorage.getItem(STORAGE_MODE) === 'remote' ? 'remote' : 'local';
   });
   const [baseUrl, setBaseUrl] = useState<string>(
-    () => localStorage.getItem(STORAGE_URL) ?? (typeof window !== 'undefined' ? window.location.origin : ''),
+    () =>
+      localStorage.getItem(STORAGE_URL) ??
+      (typeof window !== 'undefined' && window.location.port !== '5173'
+        ? window.location.origin
+        : 'http://127.0.0.1:25580'),
   );
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(STORAGE_TOKEN));
   const [deviceId, setDeviceId] = useState<string | null>(() => localStorage.getItem(STORAGE_DEVICE_ID));

@@ -30,7 +30,11 @@ function StatusBadge({ state }: { state: string }) {
 function PairPage() {
   const { connect, useLocal, isDesktop } = useTalos();
   const navigate = useNavigate();
-  const [url, setUrl] = useState(isDesktop ? 'http://127.0.0.1:45800' : window.location.origin);
+  const defaultHostUrl =
+    isDesktop || window.location.port === '5173'
+      ? 'http://127.0.0.1:25580'
+      : window.location.origin;
+  const [url, setUrl] = useState(defaultHostUrl);
   const [pin, setPin] = useState('');
   const [deviceName, setDeviceName] = useState(isDesktop ? 'Talos Desktop' : 'Talos Web');
   const [discovered, setDiscovered] = useState<Array<{ name: string; version: string; url: string }>>([]);
