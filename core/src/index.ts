@@ -16,12 +16,15 @@ import { addPlayerEntry, getPlayerLists, removePlayerEntry, type PlayerListName 
 import { readServerProperties, writeServerProperties, type PropertyValue } from './properties.js';
 import { startTelemetrySampler } from './telemetry.js';
 import {
+  authenticateToken,
   claimPairingPin,
   createPairingSession,
   listDevices,
   revokeDevice,
   updateDeviceRole,
 } from './auth.js';
+import { getRequiredRole, hasRole, isPublicRoute, type AuthContext } from './rbac.js';
+import { saveConfig } from './config.js';
 import {
   deleteJailedPath,
   listJailedDirectory,
@@ -83,8 +86,42 @@ function formatServerDetail(row: ServerRow) {
   };
 }
 
-export function buildServer(ctx: CoreContext) {
+export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
   const app = Fastify({ logger: true });
+
+  app.addHook('preHandler', async (req, reply) => {
+    const cleanPath = (req.url ?? '/').split('?')[0];
+    if (options.isLocal) {
+      (req as unknown as { auth: AuthContext }).auth = {
+        isLocal: true,
+        deviceId: 'local',
+        role: 'admin',
+      };
+      return;
+    }
+
+    if (isPublicRoute(req.method, cleanPath)) {
+      return;
+    }
+
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const verified = token ? authenticateToken(ctx.db, token, req.ip) : null;
+    if (!verified) {
+      return sendError(reply, 401, 'UNAUTHORIZED', 'Valid Bearer token required');
+    }
+
+    const required = getRequiredRole(req.method, cleanPath);
+    if (!hasRole(verified.role, required)) {
+      return sendError(reply, 403, 'FORBIDDEN', `Role '${required}' required for this endpoint`);
+    }
+
+    (req as unknown as { auth: AuthContext }).auth = {
+      isLocal: false,
+      deviceId: verified.deviceId,
+      role: verified.role,
+    };
+  });
 
   app.get('/api/v1/info', async () => ({
     name: 'talos',
@@ -99,6 +136,22 @@ export function buildServer(ctx: CoreContext) {
   app.get('/api/v1/system/java', async () => ({
     runtimes: ctx.javaRuntimes,
   }));
+
+  app.patch('/api/v1/system/config', async (req) => {
+    const body = (req.body ?? {}) as Partial<CoreConfig>;
+    const prevPort = ctx.config.lanPort;
+    if (typeof body.lanEnabled === 'boolean') ctx.config.lanEnabled = body.lanEnabled;
+    if (typeof body.lanPort === 'number' && body.lanPort > 0 && body.lanPort < 65536) {
+      ctx.config.lanPort = body.lanPort;
+    }
+    if (typeof body.serveWebUi === 'boolean') ctx.config.serveWebUi = body.serveWebUi;
+    if (typeof body.upnpEnabled === 'boolean') ctx.config.upnpEnabled = body.upnpEnabled;
+    saveConfig(ctx.dataDir, ctx.config);
+    return {
+      ...ctx.config,
+      restartRequired: ctx.config.lanPort !== prevPort,
+    };
+  });
 
   app.get('/api/v1/webhooks', async () => {
     const webhooks = ctx.db.prepare('SELECT * FROM webhooks ORDER BY created_at DESC').all();
@@ -489,36 +542,54 @@ async function main() {
   });
 
   wsHub = new WsHub({
+    authenticateToken: (token) => authenticateToken(db, token),
     getConsoleHistory: (serverId) => pm.getConsoleHistory(serverId, 200),
     onConsoleInput: (serverId, command) => pm.sendCommand(serverId, command),
   });
 
-  const app = buildServer({ dataDir, serversDir, backupsDir, config, javaRuntimes, db, pm, wsHub });
+  const ctx: CoreContext = { dataDir, serversDir, backupsDir, config, javaRuntimes, db, pm, wsHub };
+  const localApp = buildServer(ctx, { isLocal: true });
   const socketPath = getDefaultSocketPath(dataDir);
 
   if (process.platform !== 'win32' && fs.existsSync(socketPath)) {
     fs.unlinkSync(socketPath);
   }
 
-  wsHub.attachToServer(app.server, true);
-  await app.listen({ path: socketPath });
+  wsHub.attachToServer(localApp.server, true);
+  await localApp.listen({ path: socketPath });
   if (process.platform !== 'win32') {
     fs.chmodSync(socketPath, 0o600);
   }
 
-  app.log.info(
-    { dataDir, socketPath, reconciledServers: reconciled, javaRuntimes: javaRuntimes.length },
+  let lanApp: ReturnType<typeof buildServer> | null = null;
+  if (config.lanEnabled) {
+    lanApp = buildServer(ctx, { isLocal: false });
+    wsHub.attachToServer(lanApp.server, false);
+    await lanApp.listen({ host: '0.0.0.0', port: config.lanPort });
+    lanApp.log.info({ host: '0.0.0.0', port: config.lanPort }, 'talos-core LAN TCP listener enabled');
+  }
+
+  localApp.log.info(
+    {
+      dataDir,
+      socketPath,
+      lanEnabled: config.lanEnabled,
+      lanPort: config.lanPort,
+      reconciledServers: reconciled,
+      javaRuntimes: javaRuntimes.length,
+    },
     'talos-core bootstrap complete',
   );
 
   const telemetryTimer = startTelemetrySampler(db, pm, wsHub, 2000);
 
   const shutdown = async () => {
-    app.log.info('Shutting down talos-core...');
+    localApp.log.info('Shutting down talos-core...');
     clearInterval(telemetryTimer);
     await pm.stopAll();
     wsHub.closeAll();
-    await app.close();
+    if (lanApp) await lanApp.close();
+    await localApp.close();
     db.close();
     if (process.platform !== 'win32' && fs.existsSync(socketPath)) {
       fs.unlinkSync(socketPath);
