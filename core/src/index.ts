@@ -173,6 +173,10 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     runtimes: ctx.javaRuntimes,
   }));
 
+  app.get('/api/v1/system/config', async () => {
+    return ctx.config;
+  });
+
   app.patch('/api/v1/system/config', async (req) => {
     const body = (req.body ?? {}) as Partial<CoreConfig>;
     const prevPort = ctx.config.lanPort;
