@@ -1,0 +1,78 @@
+openapi: 3.1.0
+info:
+  title: Talos Core API
+  version: 0.1.0
+  description: Contract-first REST API for the headless Talos Minecraft server daemon.
+servers:
+  - url: http://127.0.0.1:8787
+    description: Local loopback listener (or Unix socket / Windows named pipe)
+paths:
+  /api/v1/info:
+    get:
+      operationId: getInfo
+      summary: Handshake endpoint returning Core version and capabilities
+      responses:
+        '200':
+          description: Core metadata and capability flags
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreInfo'
+  /api/v1/servers:
+    get:
+      operationId: listServers
+      summary: List managed Minecraft server instances
+      responses:
+        '200':
+          description: Array of server summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ServerSummary'
+  /api/v1/pair:
+    post:
+      operationId: createPairingPin
+      summary: Generate a one-time pairing PIN for LAN clients
+      responses:
+        '501':
+          description: Not yet implemented in 0.1.0 skeleton
+components:
+  schemas:
+    CoreInfo:
+      type: object
+      required:
+        - name
+        - core_version
+        - api_version
+        - is_local
+        - lan_enabled
+      properties:
+        name:
+          type: string
+          example: talos
+        core_version:
+          type: string
+          example: 0.1.0
+        api_version:
+          type: string
+          example: v1
+        is_local:
+          type: boolean
+        lan_enabled:
+          type: boolean
+    ServerSummary:
+      type: object
+      required:
+        - id
+        - name
+        - state
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+          enum: [stopped, starting, running, stopping, crashed]
