@@ -100,6 +100,34 @@ export function buildServer(ctx: CoreContext) {
     runtimes: ctx.javaRuntimes,
   }));
 
+  app.get('/api/v1/webhooks', async () => {
+    const webhooks = ctx.db.prepare('SELECT * FROM webhooks ORDER BY created_at DESC').all();
+    return { webhooks };
+  });
+
+  app.post('/api/v1/webhooks', async (req, reply) => {
+    const body = (req.body ?? {}) as { serverId?: string | null; kind?: 'discord' | 'http'; url?: string; events?: string[] };
+    if (!body.url || !body.kind || !['discord', 'http'].includes(body.kind)) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'kind (discord|http) and url are required');
+    }
+    const id = `wh_${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    ctx.db
+      .prepare(
+        `INSERT INTO webhooks (id, server_id, kind, url, events_json, enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?)`,
+      )
+      .run(id, body.serverId ?? null, body.kind, body.url, JSON.stringify(body.events ?? ['*']), now);
+    return reply.code(201).send({ id, serverId: body.serverId ?? null, kind: body.kind, url: body.url, events: body.events ?? ['*'], enabled: true });
+  });
+
+  app.delete('/api/v1/webhooks/:webhookId', async (req, reply) => {
+    const { webhookId } = req.params as { webhookId: string };
+    const res = ctx.db.prepare('DELETE FROM webhooks WHERE id = ?').run(webhookId);
+    if (Number(res.changes) === 0) return sendError(reply, 404, 'WEBHOOK_NOT_FOUND', 'Webhook not found');
+    return reply.code(204).send();
+  });
+
   // --- Servers CRUD ---
   app.get('/api/v1/servers', async () => {
     const rows = ctx.db
