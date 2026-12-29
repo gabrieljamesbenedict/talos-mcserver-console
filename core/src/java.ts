@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -30,21 +30,16 @@ function parseJavaVersion(output: string): { version: string; major: number; ven
 
 function probeJavaBinary(javaExe: string): JavaRuntime | null {
   try {
-    const out = execFileSync(javaExe, ['-version'], {
+    const res = spawnSync(javaExe, ['-version'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 3000,
     });
-    const parsed = parseJavaVersion(out);
+    const combined = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+    const parsed = parseJavaVersion(combined);
     if (!parsed) return null;
     return { path: javaExe, ...parsed };
-  } catch (err: unknown) {
-    // java -version writes to stderr; execFileSync captures it on stdout/stderr only when exit != 0
-    if (err && typeof err === 'object' && 'stderr' in err) {
-      const stderr = String((err as { stderr?: unknown }).stderr ?? '');
-      const parsed = parseJavaVersion(stderr);
-      if (parsed) return { path: javaExe, ...parsed };
-    }
+  } catch {
     return null;
   }
 }
