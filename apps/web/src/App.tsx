@@ -63,11 +63,11 @@ function PairPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin: pin.trim(), deviceName }),
       });
-      const data = (await res.json()) as { token?: string; error?: { message?: string } };
+      const data = (await res.json()) as { token?: string; deviceId?: string; error?: { message?: string } };
       if (!res.ok || !data.token) {
         throw new Error(data.error?.message ?? `Pairing failed (HTTP ${res.status})`);
       }
-      connect(url, data.token);
+      connect(url, data.token, data.deviceId);
       navigate('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -585,7 +585,7 @@ function ServerWorkspace() {
 }
 
 function SettingsPage() {
-  const { client, disconnect, isDesktop } = useTalos();
+  const { client, disconnect, isDesktop, deviceId } = useTalos();
   const [config, setConfig] = useState<CoreConfig | null>(null);
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
 
@@ -618,17 +618,26 @@ function SettingsPage() {
       <div className="card">
         <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 13, margin: '0 0 10px' }}>PAIRED DEVICES</h3>
         <table className="table">
-          <thead><tr><th>ID</th><th>Role</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Name</th><th>ID</th><th>Role</th><th>Actions</th></tr></thead>
           <tbody>
-            {devices.map((d) => (
-              <tr key={d.id}>
-                <td>{d.id}</td>
-                <td>{d.role}</td>
-                <td>
-                  <button className="btn btn-danger" onClick={() => void client.revokeDevice(d.id).then(load)}>Revoke</button>
-                </td>
-              </tr>
-            ))}
+            {devices.map((d) => {
+              const isYou = deviceId !== null && d.id === deviceId;
+              return (
+                <tr key={d.id}>
+                  <td>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span>{d.name || '—'}</span>
+                      {isYou && <span className="badge badge-running">you</span>}
+                    </span>
+                  </td>
+                  <td style={{ color: 'var(--text-muted)' }}>{d.id}</td>
+                  <td>{d.role}</td>
+                  <td>
+                    <button className="btn btn-danger" onClick={() => void client.revokeDevice(d.id).then(load)}>Revoke</button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
