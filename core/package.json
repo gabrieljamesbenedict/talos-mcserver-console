@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "fastify": "^5.2.0",
+    "fflate": "^0.8.4",
     "ws": "^8.18.0"
   },
   "devDependencies": {
