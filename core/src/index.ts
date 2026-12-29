@@ -42,6 +42,8 @@ import {
   searchModrinth,
   toggleInstalledMod,
 } from './modrinth.js';
+import { CronScheduler, type ScheduleAction } from './scheduler.js';
+import { WakeOnJoinManager } from './wakeProxy.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
@@ -55,6 +57,7 @@ interface CoreContext {
   db: ReturnType<typeof initDatabase>;
   pm: ProcessManager;
   wsHub: WsHub;
+  wakeProxy: WakeOnJoinManager;
 }
 
 function sendError(
@@ -632,6 +635,66 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     return reply.code(204).send();
   });
 
+  // --- Schedules ---
+  app.get('/api/v1/servers/:id/schedules', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const schedules = ctx.db.prepare('SELECT * FROM schedules WHERE server_id = ? ORDER BY created_at DESC').all(id);
+    return { schedules };
+  });
+
+  app.post('/api/v1/servers/:id/schedules', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { cron?: string; action?: ScheduleAction; payload?: string; enabled?: boolean };
+    if (!body.cron || !body.action || !['start', 'stop', 'restart', 'backup', 'command'].includes(body.action)) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'cron and valid action (start|stop|restart|backup|command) are required');
+    }
+    const schedId = `sch_${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    ctx.db
+      .prepare(
+        `INSERT INTO schedules (id, server_id, cron, action, payload, enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(schedId, id, body.cron.trim(), body.action, body.payload ?? null, body.enabled === false ? 0 : 1, now);
+    return reply.code(201).send({
+      id: schedId,
+      serverId: id,
+      cron: body.cron.trim(),
+      action: body.action,
+      payload: body.payload ?? null,
+      enabled: body.enabled !== false,
+      createdAt: now,
+    });
+  });
+
+  app.delete('/api/v1/servers/:id/schedules/:scheduleId', async (req, reply) => {
+    const { id, scheduleId } = req.params as { id: string; scheduleId: string };
+    const res = ctx.db.prepare('DELETE FROM schedules WHERE id = ? AND server_id = ?').run(scheduleId, id);
+    if (Number(res.changes) === 0) return sendError(reply, 404, 'SCHEDULE_NOT_FOUND', 'Schedule not found');
+    return reply.code(204).send();
+  });
+
+  // --- Wake-on-Join TCP Proxy ---
+  app.post('/api/v1/servers/:id/wake-proxy', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { enabled?: boolean };
+    if (body.enabled) {
+      if (row.state === 'running') {
+        return sendError(reply, 409, 'SERVER_RUNNING', 'Cannot enable wake proxy while server is running');
+      }
+      ctx.wakeProxy.enable(id, row.port);
+    } else {
+      ctx.wakeProxy.disable(id);
+    }
+    return { serverId: id, enabled: ctx.wakeProxy.isListening(id), port: row.port };
+  });
+
   app.post('/api/v1/pair/start', async (req, reply) => {
     const body = (req.body ?? {}) as { role?: Role; ttlSeconds?: number };
     const role = body.role ?? 'player';
@@ -709,7 +772,11 @@ async function main() {
     onConsoleInput: (serverId, command) => pm.sendCommand(serverId, command),
   });
 
-  const ctx: CoreContext = { dataDir, serversDir, backupsDir, config, javaRuntimes, db, pm, wsHub };
+  const wakeProxy = new WakeOnJoinManager(pm);
+  const scheduler = new CronScheduler(db, pm, backupsDir);
+  scheduler.start();
+
+  const ctx: CoreContext = { dataDir, serversDir, backupsDir, config, javaRuntimes, db, pm, wsHub, wakeProxy };
   const localApp = buildServer(ctx, { isLocal: true });
   const socketPath = getDefaultSocketPath(dataDir);
 
