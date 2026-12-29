@@ -34,6 +34,14 @@ import {
 import { WsHub, type Role } from './wsHub.js';
 import { installServerLoader, isSupportedLoader, SUPPORTED_LOADERS } from './loaders.js';
 import { createBackup, deleteBackup, restoreBackup, type BackupRow } from './backups.js';
+import {
+  deleteInstalledMod,
+  getProjectVersions,
+  installModrinthVersion,
+  listInstalledMods,
+  searchModrinth,
+  toggleInstalledMod,
+} from './modrinth.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
@@ -555,6 +563,73 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     reply.header('Content-Type', 'application/zip');
     reply.header('Content-Disposition', `attachment; filename="${path.basename(backup.file_path)}"`);
     return reply.send(fs.createReadStream(backup.file_path));
+  });
+
+  // --- Modrinth Proxy & Installed Mods/Plugins ---
+  app.get('/api/v1/modrinth/search', async (req, reply) => {
+    const q = (req.query ?? {}) as { q?: string; loader?: string; mcVersion?: string; limit?: string; offset?: string };
+    try {
+      return await searchModrinth(q.q ?? '', {
+        loader: q.loader,
+        mcVersion: q.mcVersion,
+        limit: q.limit ? Number(q.limit) : undefined,
+        offset: q.offset ? Number(q.offset) : undefined,
+      });
+    } catch (err) {
+      return sendError(reply, 502, 'MODRINTH_ERROR', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.get('/api/v1/modrinth/projects/:projectId/versions', async (req, reply) => {
+    const { projectId } = req.params as { projectId: string };
+    const q = (req.query ?? {}) as { loader?: string; mcVersion?: string };
+    try {
+      const versions = await getProjectVersions(projectId, { loader: q.loader, mcVersion: q.mcVersion });
+      return { versions };
+    } catch (err) {
+      return sendError(reply, 502, 'MODRINTH_ERROR', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.get('/api/v1/servers/:id/mods', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    return { mods: listInstalledMods(row.directory, row.loader) };
+  });
+
+  app.post('/api/v1/servers/:id/mods/install', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { versionId?: string };
+    if (!body.versionId) return sendError(reply, 400, 'INVALID_INPUT', 'versionId is required');
+    try {
+      const installed = await installModrinthVersion(row.directory, row.loader, body.versionId);
+      return reply.code(201).send(installed);
+    } catch (err) {
+      return sendError(reply, 502, 'MOD_INSTALL_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.post('/api/v1/servers/:id/mods/:filename/toggle', async (req, reply) => {
+    const { id, filename } = req.params as { id: string; filename: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    try {
+      return toggleInstalledMod(row.directory, row.loader, decodeURIComponent(filename));
+    } catch (err) {
+      return sendError(reply, 400, 'MOD_TOGGLE_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.delete('/api/v1/servers/:id/mods/:filename', async (req, reply) => {
+    const { id, filename } = req.params as { id: string; filename: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const ok = deleteInstalledMod(row.directory, row.loader, decodeURIComponent(filename));
+    if (!ok) return sendError(reply, 404, 'MOD_NOT_FOUND', 'Mod/plugin not found');
+    return reply.code(204).send();
   });
 
   app.post('/api/v1/pair/start', async (req, reply) => {
