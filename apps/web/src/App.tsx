@@ -333,7 +333,7 @@ function ServerWorkspace() {
     const s = await client.getServer(id);
     setServer(s);
     const l = await client.getLogs(id, 200);
-    setLogs(l.lines ?? []);
+    setLogs((l.lines ?? []) as unknown as string[]);
   };
 
   useEffect(() => {
@@ -364,7 +364,16 @@ function ServerWorkspace() {
 
   if (!id || !server) return <div style={{ color: 'var(--text-muted)' }}>Loading server…</div>;
 
-  const filteredLogs = logs.filter((line) => {
+  const toLineText = (entry: unknown): string => {
+    if (typeof entry === 'string') return entry;
+    if (entry && typeof entry === 'object') {
+      const obj = entry as { text?: string; line?: string; message?: string };
+      return String(obj.text ?? obj.line ?? obj.message ?? JSON.stringify(entry));
+    }
+    return String(entry ?? '');
+  };
+
+  const filteredLogs = logs.map(toLineText).filter((line) => {
     if (filter !== 'ALL' && !line.toUpperCase().includes(filter)) return false;
     if (search && !line.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
