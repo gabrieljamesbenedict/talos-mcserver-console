@@ -7,7 +7,7 @@ export function startTelemetrySampler(
   db: DatabaseSync,
   pm: ProcessManager,
   wsHub: WsHub,
-  intervalMs = 2000,
+  intervalMs = 1000,
 ): NodeJS.Timeout {
   let running = false;
   const timer = setInterval(() => {
@@ -38,7 +38,7 @@ export function startTelemetrySampler(
           };
 
           wsHub.broadcast(row.id, 'telemetry', 'telemetry.tick', payload, (role: Role, data: unknown) => {
-            if (role === 'friend') {
+            if (role === 'player') {
               const p = data as typeof payload;
               return {
                 cpuPercent: null,

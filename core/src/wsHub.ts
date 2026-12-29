@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { Server } from 'node:http';
 
-export type Role = 'admin' | 'moderator' | 'friend';
+export type Role = 'admin' | 'moderator' | 'player';
 export type SubscriptionChannel = 'console' | 'telemetry' | 'state' | 'players' | 'alerts';
 
 export interface ConsoleLineItem {
@@ -29,13 +29,13 @@ export interface WsHubCallbacks {
   onConsoleInput: (serverId: string, command: string) => { ok: boolean; error?: string };
 }
 
-const ROLE_RANK: Record<Role, number> = { friend: 1, moderator: 2, admin: 3 };
+const ROLE_RANK: Record<Role, number> = { player: 1, moderator: 2, admin: 3 };
 
 function canSubscribeChannel(role: Role, channel: SubscriptionChannel): boolean {
   if (channel === 'console' || channel === 'alerts') {
     return ROLE_RANK[role] >= ROLE_RANK.moderator;
   }
-  return ROLE_RANK[role] >= ROLE_RANK.friend;
+  return ROLE_RANK[role] >= ROLE_RANK.player;
 }
 
 export class WsHub {
@@ -92,7 +92,7 @@ export class WsHub {
       authenticated: isLocal,
       isLocal,
       deviceId: isLocal ? 'local' : '',
-      role: isLocal ? 'admin' : 'friend',
+      role: isLocal ? 'admin' : 'player',
       subscriptions: new Map(),
       lastActivity: Date.now(),
     };

@@ -1,7 +1,7 @@
 import type { Role } from './wsHub.js';
 
 export const ROLE_RANK: Record<Role, number> = {
-  friend: 1,
+  player: 1,
   moderator: 2,
   admin: 3,
 };
@@ -19,13 +19,13 @@ export function isPublicRoute(method: string, path: string): boolean {
 }
 
 export function getRequiredRole(method: string, path: string): Role {
-  // Friend-accessible reads
+  // Player-accessible reads
   if (method === 'GET' && (path === '/api/v1/servers' || /^\/api\/v1\/servers\/[^/]+$/.test(path))) {
-    return 'friend';
+    return 'player';
   }
-  // Friend-accessible power route (fine-grained action/state check happens in handler)
+  // Player-accessible power route (fine-grained action/state check happens in handler)
   if (method === 'POST' && /^\/api\/v1\/servers\/[^/]+\/power$/.test(path)) {
-    return 'friend';
+    return 'player';
   }
   // Moderator routes
   if (method === 'POST' && /^\/api\/v1\/servers\/[^/]+\/command$/.test(path)) {
