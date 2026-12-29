@@ -44,6 +44,7 @@ import {
 } from './modrinth.js';
 import { CronScheduler, type ScheduleAction } from './scheduler.js';
 import { WakeOnJoinManager } from './wakeProxy.js';
+import { startDiscoveryResponder, type DiscoveryResponder } from './discovery.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
@@ -843,10 +844,12 @@ async function main() {
   }
 
   let lanApp: ReturnType<typeof buildServer> | null = null;
+  let discovery: DiscoveryResponder | null = null;
   if (config.lanEnabled) {
     lanApp = buildServer(ctx, { isLocal: false });
     wsHub.attachToServer(lanApp.server, false);
     await lanApp.listen({ host: '0.0.0.0', port: config.lanPort });
+    discovery = startDiscoveryResponder({ lanPort: config.lanPort, version: CORE_VERSION });
     lanApp.log.info({ host: '0.0.0.0', port: config.lanPort }, 'talos-core LAN TCP listener enabled');
   }
 
@@ -867,6 +870,7 @@ async function main() {
   const shutdown = async () => {
     localApp.log.info('Shutting down talos-core...');
     clearInterval(telemetryTimer);
+    discovery?.close();
     await pm.stopAll();
     wsHub.closeAll();
     if (lanApp) await lanApp.close();
