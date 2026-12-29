@@ -28,21 +28,36 @@ function StatusBadge({ state }: { state: string }) {
 }
 
 function PairPage() {
-  const { connect, client } = useTalos();
+  const { connect, useLocal, isDesktop } = useTalos();
   const navigate = useNavigate();
-  const [url, setUrl] = useState(window.location.origin);
+  const [url, setUrl] = useState(isDesktop ? 'http://127.0.0.1:45800' : window.location.origin);
   const [pin, setPin] = useState('');
-  const [deviceName, setDeviceName] = useState('Talos Web');
+  const [deviceName, setDeviceName] = useState(isDesktop ? 'Talos Desktop' : 'Talos Web');
+  const [discovered, setDiscovered] = useState<Array<{ name: string; version: string; url: string }>>([]);
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const handleScan = async () => {
+    if (!window.talosDesktop) return;
+    setScanning(true);
+    setError(null);
+    try {
+      const results = await window.talosDesktop.discoverCores(1500);
+      setDiscovered(results);
+      if (results.length === 0) setError('No Talos cores found on local network.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      const tempClient = client;
-      void tempClient;
       const res = await fetch(`${url.replace(/\/$/, '')}/api/v1/pair/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -63,13 +78,41 @@ function PairPage() {
 
   return (
     <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: 24 }}>
-      <form className="card" style={{ width: '100%', maxWidth: 400 }} onSubmit={handleSubmit}>
+      <form className="card" style={{ width: '100%', maxWidth: 440 }} onSubmit={handleSubmit}>
         <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 20, margin: '0 0 6px', color: 'var(--accent)' }}>
           TALOS CONSOLE
         </h1>
-        <p style={{ color: 'var(--text-muted)', margin: '0 0 18px', fontSize: 12 }}>
-          Enter the host URL and 6-digit pairing PIN from your Talos daemon.
+        <p style={{ color: 'var(--text-muted)', margin: '0 0 16px', fontSize: 12 }}>
+          {isDesktop
+            ? 'Scan your local network, enter a LAN/tunnel URL, or use the local core.'
+            : 'Enter the 6-digit pairing PIN from your Talos daemon.'}
         </p>
+
+        {isDesktop && (
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <button type="button" className="btn btn-primary" onClick={() => void handleScan()} disabled={scanning}>
+                {scanning ? 'Scanning…' : 'Scan Local Network'}
+              </button>
+              <button type="button" className="btn" onClick={() => { useLocal(); navigate('/'); }}>
+                Use Local Core (IPC)
+              </button>
+            </div>
+            {discovered.map((c) => (
+              <button
+                key={c.url}
+                type="button"
+                className="btn"
+                style={{ width: '100%', justifyContent: 'space-between', marginBottom: 4 }}
+                onClick={() => setUrl(c.url)}
+              >
+                <span>{c.name} (v{c.version})</span>
+                <span style={{ color: 'var(--text-muted)' }}>{c.url}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <label style={{ display: 'block', marginBottom: 10 }}>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 4 }}>HOST URL</div>
           <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} required />
