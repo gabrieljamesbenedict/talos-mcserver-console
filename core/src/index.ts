@@ -33,6 +33,7 @@ import {
 } from './fileJail.js';
 import { WsHub, type Role } from './wsHub.js';
 import { installServerLoader, isSupportedLoader, SUPPORTED_LOADERS } from './loaders.js';
+import { createBackup, deleteBackup, restoreBackup, type BackupRow } from './backups.js';
 
 export const CORE_VERSION = '0.1.0';
 export const API_VERSION = 'v1';
@@ -497,13 +498,63 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     return reply.code(204).send();
   });
 
-  // --- Backups (List) ---
+  // --- Backups ---
   app.get('/api/v1/servers/:id/backups', async (req, reply) => {
     const { id } = req.params as { id: string };
     const row = ctx.pm.getServer(id);
     if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
     const backups = ctx.db.prepare('SELECT * FROM backups WHERE server_id = ? ORDER BY created_at DESC').all(id);
     return { backups };
+  });
+
+  app.post('/api/v1/servers/:id/backups', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { label?: string; maxBackups?: number };
+    try {
+      const backup = await createBackup(ctx.db, ctx.pm, ctx.backupsDir, id, {
+        label: body.label,
+        maxBackups: body.maxBackups,
+      });
+      return reply.code(201).send(backup);
+    } catch (err) {
+      return sendError(reply, 500, 'BACKUP_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.post('/api/v1/servers/:id/backups/:backupId/restore', async (req, reply) => {
+    const { id, backupId } = req.params as { id: string; backupId: string };
+    try {
+      const result = restoreBackup(ctx.db, ctx.pm, id, backupId);
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('running')) return sendError(reply, 409, 'SERVER_RUNNING', msg);
+      if (msg.includes('not found')) return sendError(reply, 404, 'BACKUP_NOT_FOUND', msg);
+      if (msg.includes('Zip-slip')) return sendError(reply, 400, 'UNSAFE_ARCHIVE', msg);
+      return sendError(reply, 500, 'RESTORE_FAILED', msg);
+    }
+  });
+
+  app.delete('/api/v1/servers/:id/backups/:backupId', async (req, reply) => {
+    const { id, backupId } = req.params as { id: string; backupId: string };
+    const ok = deleteBackup(ctx.db, id, backupId);
+    if (!ok) return sendError(reply, 404, 'BACKUP_NOT_FOUND', 'Backup not found');
+    return reply.code(204).send();
+  });
+
+  app.get('/api/v1/servers/:id/backups/:backupId/download', async (req, reply) => {
+    const { id, backupId } = req.params as { id: string; backupId: string };
+    const backup = ctx.db
+      .prepare('SELECT * FROM backups WHERE id = ? AND server_id = ?')
+      .get(backupId, id) as unknown as BackupRow | undefined;
+    if (!backup || !fs.existsSync(backup.file_path)) {
+      return sendError(reply, 404, 'BACKUP_NOT_FOUND', 'Backup not found');
+    }
+    reply.header('Content-Type', 'application/zip');
+    reply.header('Content-Disposition', `attachment; filename="${path.basename(backup.file_path)}"`);
+    return reply.send(fs.createReadStream(backup.file_path));
   });
 
   app.post('/api/v1/pair/start', async (req, reply) => {
