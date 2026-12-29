@@ -117,6 +117,15 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
       return;
     }
 
+    if (
+      ctx.config.serveWebUi &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      !cleanPath.startsWith('/api/') &&
+      cleanPath !== '/ws'
+    ) {
+      return;
+    }
+
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const verified = token ? authenticateToken(ctx.db, token, req.ip) : null;
@@ -738,6 +747,49 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     if (!ok) return sendError(reply, 404, 'DEVICE_NOT_FOUND', 'Device not found');
     ctx.wsHub.revokeDevice(deviceId);
     return reply.code(204).send();
+  });
+
+  // --- Optional Static Web UI Serving (SPA fallback) ---
+  const MIME_TYPES: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.ico': 'image/x-icon',
+    '.woff2': 'font/woff2',
+  };
+  const webDistDir = path.resolve(process.cwd(), 'apps', 'web', 'dist');
+
+  app.setNotFoundHandler((req, reply) => {
+    const cleanPath = (req.url ?? '/').split('?')[0];
+    if (
+      !ctx.config.serveWebUi ||
+      (req.method !== 'GET' && req.method !== 'HEAD') ||
+      cleanPath.startsWith('/api/') ||
+      cleanPath === '/ws'
+    ) {
+      return sendError(reply, 404, 'NOT_FOUND', `Route not found: ${cleanPath}`);
+    }
+
+    const indexPath = path.join(webDistDir, 'index.html');
+    if (!fs.existsSync(indexPath)) {
+      return sendError(reply, 404, 'WEB_UI_NOT_BUILT', 'Web UI dist/index.html not found');
+    }
+
+    const requestedRel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '');
+    const candidate = path.resolve(webDistDir, requestedRel);
+    const rootWithSep = webDistDir.endsWith(path.sep) ? webDistDir : `${webDistDir}${path.sep}`;
+    const targetFile =
+      candidate.startsWith(rootWithSep) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+        ? candidate
+        : indexPath;
+
+    const ext = path.extname(targetFile).toLowerCase();
+    reply.header('Content-Type', MIME_TYPES[ext] ?? 'application/octet-stream');
+    return reply.send(fs.createReadStream(targetFile));
   });
 
   return app;
