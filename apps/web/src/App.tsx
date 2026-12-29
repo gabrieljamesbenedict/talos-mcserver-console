@@ -392,6 +392,8 @@ function ServerWorkspace() {
         <div className="ribbon-stats">
           <span style={{ fontFamily: 'var(--font-display)', fontSize: 13 }}>{server.name}</span>
           <span className="ribbon-sep" />
+          <span style={{ color: 'var(--text-muted)' }}>{server.id}</span>
+          <span className="ribbon-sep" />
           <StatusBadge state={server.state} />
           <span className="ribbon-sep" />
           <span style={{ color: 'var(--text-muted)' }}>{server.loader.toUpperCase()} {server.mcVersion}</span>
