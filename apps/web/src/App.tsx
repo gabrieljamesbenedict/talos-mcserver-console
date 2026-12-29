@@ -361,6 +361,15 @@ function ServerWorkspace() {
   }, [id, client, wsClient]);
 
   useEffect(() => {
+    if (!id || !server) return;
+    if (!['downloading', 'starting', 'stopping', 'restarting'].includes(server.state)) return;
+    const timer = setInterval(() => {
+      void client.getServer(id).then(setServer).catch(() => {});
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [id, server?.state, client]);
+
+  useEffect(() => {
     if (!id) return;
     if (tab === 'files') void client.listFiles(id).then((r) => setFiles(r.entries ?? []));
     if (tab === 'backups') void client.listBackups(id).then((r) => setBackups(r.backups ?? []));

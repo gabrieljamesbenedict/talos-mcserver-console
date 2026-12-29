@@ -39,11 +39,11 @@ export class TalosWsClient {
 
     ws.addEventListener('open', () => {
       if (this.token) {
-        ws.send(JSON.stringify({ type: 'auth', token: this.token }));
+        ws.send(JSON.stringify({ op: 'auth', token: this.token }));
       }
       for (const [serverId, channels] of this.subscriptions.entries()) {
         if (channels.size > 0) {
-          ws.send(JSON.stringify({ type: 'subscribe', serverId, channels: [...channels] }));
+          ws.send(JSON.stringify({ op: 'subscribe', serverId, channels: [...channels] }));
         }
       }
     });
@@ -73,7 +73,7 @@ export class TalosWsClient {
     }
     for (const ch of channels) set.add(ch);
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'subscribe', serverId, channels }));
+      this.ws.send(JSON.stringify({ op: 'subscribe', serverId, channels }));
     }
   }
 
@@ -83,13 +83,13 @@ export class TalosWsClient {
       for (const ch of channels) set.delete(ch);
     }
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'unsubscribe', serverId, channels }));
+      this.ws.send(JSON.stringify({ op: 'unsubscribe', serverId, channels }));
     }
   }
 
   sendCommand(serverId: string, command: string): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'console.input', serverId, command }));
+      this.ws.send(JSON.stringify({ op: 'console.input', serverId, command }));
     }
   }
 
