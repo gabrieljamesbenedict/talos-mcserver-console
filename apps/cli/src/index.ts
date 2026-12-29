@@ -294,7 +294,7 @@ async function main() {
         handleResponse(res, jsonMode);
         return;
       }
-      const role = getFlag(args, '--role') ?? 'friend';
+      const role = getFlag(args, '--role') ?? 'player';
       const res = await requestJson(target, 'POST', '/api/v1/pair/start', { role });
       handleResponse(res, jsonMode);
       return;

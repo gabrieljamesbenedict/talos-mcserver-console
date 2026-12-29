@@ -472,9 +472,9 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
 
   app.post('/api/v1/pair/start', async (req, reply) => {
     const body = (req.body ?? {}) as { role?: Role; ttlSeconds?: number };
-    const role = body.role ?? 'friend';
-    if (!['admin', 'moderator', 'friend'].includes(role)) {
-      return sendError(reply, 400, 'INVALID_ROLE', 'role must be admin, moderator, or friend');
+    const role = body.role ?? 'player';
+    if (!['admin', 'moderator', 'player'].includes(role)) {
+      return sendError(reply, 400, 'INVALID_ROLE', 'role must be admin, moderator, or player');
     }
     const session = createPairingSession(ctx.db, role, body.ttlSeconds ?? 300);
     return reply.code(201).send(session);
@@ -499,8 +499,8 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
   app.patch('/api/v1/devices/:deviceId', async (req, reply) => {
     const { deviceId } = req.params as { deviceId: string };
     const body = (req.body ?? {}) as { role?: Role };
-    if (!body.role || !['admin', 'moderator', 'friend'].includes(body.role)) {
-      return sendError(reply, 400, 'INVALID_ROLE', 'role must be admin, moderator, or friend');
+    if (!body.role || !['admin', 'moderator', 'player'].includes(body.role)) {
+      return sendError(reply, 400, 'INVALID_ROLE', 'role must be admin, moderator, or player');
     }
     const ok = updateDeviceRole(ctx.db, deviceId, body.role);
     if (!ok) return sendError(reply, 404, 'DEVICE_NOT_FOUND', 'Device not found');
@@ -581,7 +581,7 @@ async function main() {
     'talos-core bootstrap complete',
   );
 
-  const telemetryTimer = startTelemetrySampler(db, pm, wsHub, 2000);
+  const telemetryTimer = startTelemetrySampler(db, pm, wsHub, 1000);
 
   const shutdown = async () => {
     localApp.log.info('Shutting down talos-core...');
