@@ -1,0 +1,2036 @@
+openapi: 3.1.0
+info:
+  title: Local Minecraft Server Manager Core API
+  version: 0.1.0
+  description: >
+    REST API for the headless Core Daemon of the locally hosted Minecraft server
+    console and management suite. Served over local IPC (Unix domain socket /
+    Windows named pipe with implicit admin role) and optionally over LAN TCP
+    with Bearer token authentication.
+servers:
+  - url: http://127.0.0.1:25580/api/v1
+    description: Local Core HTTP endpoint (or via local IPC socket/pipe)
+  - url: http://{host}:{port}/api/v1
+    description: LAN Core endpoint
+    variables:
+      host:
+        default: 192.168.1.42
+      port:
+        default: "25580"
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: System
+    description: Handshake, host Java detection, and network/LAN configuration
+  - name: Pairing
+    description: LAN QR/PIN pairing and paired device revocation
+  - name: Servers
+    description: Server creation, import, lifecycle power controls, commands, and logs
+  - name: ConfigAndFiles
+    description: server.properties editor and jailed server file manager
+  - name: Mods
+    description: Modrinth search, mod/plugin installation, and Geyser crossplay preset
+  - name: Players
+    description: Online players, whitelist, ops, bans, and kicks
+  - name: Backups
+    description: Manual/scheduled backup creation, download, and restore
+  - name: Automation
+    description: Cron task scheduler and Discord/HTTP webhooks
+
+paths:
+  /info:
+    get:
+      tags: [System]
+      operationId: getSystemInfo
+      summary: Handshake and Core capabilities
+      security: []
+      responses:
+        "200":
+          description: Core version and capability metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemInfo"
+
+  /system/java:
+    get:
+      tags: [System]
+      operationId: listJavaRuntimes
+      summary: List auto-detected Java runtimes on host
+      x-required-role: admin
+      responses:
+        "200":
+          description: Detected Java installations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runtimes]
+                properties:
+                  runtimes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/JavaRuntime"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /system/network:
+    get:
+      tags: [System]
+      operationId: getSystemNetwork
+      summary: Inspect LAN IP, mDNS hostname, UPnP status, and port checks
+      x-required-role: admin
+      responses:
+        "200":
+          description: Host network diagnostics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /system/config:
+    patch:
+      tags: [System]
+      operationId: updateSystemConfig
+      summary: Update Core daemon LAN, UPnP, or static web UI settings
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SystemConfigUpdate"
+      responses:
+        "200":
+          description: Updated Core configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /pair/start:
+    post:
+      tags: [Pairing]
+      operationId: startPairing
+      summary: Create a time-limited 6-digit PIN and QR pairing payload
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  $ref: "#/components/schemas/Role"
+                ttlSeconds:
+                  type: integer
+                  minimum: 60
+                  maximum: 900
+                  default: 300
+      responses:
+        "201":
+          description: Pairing session created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /pair/claim:
+    post:
+      tags: [Pairing]
+      operationId: claimPairing
+      summary: Exchange a 6-digit PIN for a revocable bearer token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin, deviceName]
+              properties:
+                pin:
+                  type: string
+                  pattern: "^[0-9]{6}$"
+                deviceName:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+      responses:
+        "200":
+          description: Device paired successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingClaimResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /devices:
+    get:
+      tags: [Pairing]
+      operationId: listDevices
+      summary: List all paired LAN and mobile devices
+      x-required-role: admin
+      responses:
+        "200":
+          description: Paired devices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PairedDevice"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /devices/{deviceId}:
+    parameters:
+      - $ref: "#/components/parameters/DeviceId"
+    patch:
+      tags: [Pairing]
+      operationId: updateDeviceRole
+      summary: Change a paired device's RBAC role
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  $ref: "#/components/schemas/Role"
+      responses:
+        "200":
+          description: Updated device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairedDevice"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Pairing]
+      operationId: revokeDevice
+      summary: Revoke a device token and disconnect its active WebSocket
+      x-required-role: admin
+      responses:
+        "204":
+          description: Device revoked
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers:
+    get:
+      tags: [Servers]
+      operationId: listServers
+      summary: List all configured Minecraft server instances
+      x-required-role: player
+      responses:
+        "200":
+          description: Server list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [servers]
+                properties:
+                  servers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ServerSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Servers]
+      operationId: createServer
+      summary: Create a new server and start async binary/loader download
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServerRequest"
+      responses:
+        "202":
+          description: Server created; installation started in background
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /servers/import:
+    post:
+      tags: [Servers]
+      operationId: importServer
+      summary: Import an existing local server folder intact
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportServerRequest"
+      responses:
+        "201":
+          description: Existing server imported
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /servers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [Servers]
+      operationId: getServer
+      summary: Get full details for a server instance
+      x-required-role: player
+      responses:
+        "200":
+          description: Server details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerDetail"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Servers]
+      operationId: updateServer
+      summary: Update server configuration (RAM, Java, JVM preset, sleep, crash recovery)
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServerRequest"
+      responses:
+        "200":
+          description: Updated server details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Servers]
+      operationId: deleteServer
+      summary: Remove a server from Core (optionally deleting files on disk)
+      x-required-role: admin
+      parameters:
+        - name: deleteFiles
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "204":
+          description: Server deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /servers/{id}/power:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    post:
+      tags: [Servers]
+      operationId: sendPowerAction
+      summary: Start, stop, restart, force kill, or wake a server
+      description: >
+        Role `player` is permitted only for `start` or `wake` when the server is
+        in `stopped` or `sleeping` state. `moderator` and `admin` may invoke all actions.
+      x-required-role: player
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [start, stop, restart, kill, wake]
+      responses:
+        "202":
+          description: Power transition accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [serverId, state]
+                properties:
+                  serverId:
+                    type: string
+                  state:
+                    $ref: "#/components/schemas/ServerState"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /servers/{id}/command:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    post:
+      tags: [Servers]
+      operationId: sendServerCommand
+      summary: Send a raw console command to a running server
+      x-required-role: moderator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [command]
+              properties:
+                command:
+                  type: string
+                  minLength: 1
+      responses:
+        "202":
+          description: Command written to server stdin
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /servers/{id}/logs:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [Servers]
+      operationId: getServerLogs
+      summary: Fetch recent ring-buffer console lines or a specific log file
+      x-required-role: moderator
+      parameters:
+        - name: lines
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2000
+            default: 200
+        - name: file
+          in: query
+          description: Optional log filename inside logs/ (e.g. latest.log)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Console log lines
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines]
+                properties:
+                  lines:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ConsoleLine"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/logs/share:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    post:
+      tags: [Servers]
+      operationId: shareServerLogs
+      summary: Upload sanitized log tail to an external log paste service (e.g. mclo.gs)
+      x-required-role: moderator
+      responses:
+        "201":
+          description: Shared log URL created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url:
+                    type: string
+                    format: uri
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /servers/{id}/properties:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [ConfigAndFiles]
+      operationId: getServerProperties
+      summary: Read parsed server.properties key-value map
+      x-required-role: admin
+      responses:
+        "200":
+          description: Parsed server.properties
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [properties]
+                properties:
+                  properties:
+                    type: object
+                    additionalProperties:
+                      oneOf:
+                        - type: string
+                        - type: integer
+                        - type: boolean
+    put:
+      tags: [ConfigAndFiles]
+      operationId: updateServerProperties
+      summary: Validate and write updated server.properties
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [properties]
+              properties:
+                properties:
+                  type: object
+                  additionalProperties:
+                    oneOf:
+                      - type: string
+                      - type: integer
+                      - type: boolean
+      responses:
+        "200":
+          description: Properties saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [restartRequired, properties]
+                properties:
+                  restartRequired:
+                    type: boolean
+                  properties:
+                    type: object
+                    additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /servers/{id}/files:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [ConfigAndFiles]
+      operationId: listServerFiles
+      summary: List files and folders inside a server directory (jailed)
+      x-required-role: admin
+      parameters:
+        - name: path
+          in: query
+          schema:
+            type: string
+            default: "/"
+      responses:
+        "200":
+          description: Directory listing
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, entries]
+                properties:
+                  path:
+                    type: string
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FileEntry"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/file:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - name: path
+        in: query
+        required: true
+        description: Relative path inside the server directory
+        schema:
+          type: string
+    get:
+      tags: [ConfigAndFiles]
+      operationId: readServerFile
+      summary: Read text content or download a binary file from the server directory
+      x-required-role: admin
+      parameters:
+        - name: mode
+          in: query
+          schema:
+            type: string
+            enum: [text, download]
+            default: text
+      responses:
+        "200":
+          description: File content
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, content, encoding]
+                properties:
+                  path:
+                    type: string
+                  content:
+                    type: string
+                  encoding:
+                    type: string
+                    enum: [utf-8]
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [ConfigAndFiles]
+      operationId: writeServerFile
+      summary: Write a text file or upload a binary file (atomic write)
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: File written
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileEntry"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    delete:
+      tags: [ConfigAndFiles]
+      operationId: deleteServerFile
+      summary: Delete a file or directory inside the server root
+      x-required-role: admin
+      responses:
+        "204":
+          description: File or directory deleted
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/files/extract:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    post:
+      tags: [ConfigAndFiles]
+      operationId: extractServerArchive
+      summary: Extract a .zip archive inside the server root (zip-slip protected)
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [archivePath]
+              properties:
+                archivePath:
+                  type: string
+                destinationPath:
+                  type: string
+                  default: "/"
+      responses:
+        "200":
+          description: Archive extracted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [extractedCount]
+                properties:
+                  extractedCount:
+                    type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /mods/search:
+    get:
+      tags: [Mods]
+      operationId: searchMods
+      summary: Search Modrinth mods and plugins filtered by loader and Minecraft version
+      x-required-role: admin
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: loader
+          in: query
+          schema:
+            $ref: "#/components/schemas/ServerLoader"
+        - name: mcVersion
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [mod, plugin]
+      responses:
+        "200":
+          description: Matching Modrinth projects
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hits]
+                properties:
+                  hits:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ModSearchResult"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /servers/{id}/mods:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [Mods]
+      operationId: listInstalledMods
+      summary: List mods or plugins installed on a server
+      x-required-role: admin
+      responses:
+        "200":
+          description: Installed mods/plugins
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mods]
+                properties:
+                  mods:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InstalledMod"
+    post:
+      tags: [Mods]
+      operationId: installMod
+      summary: Install a mod or plugin from Modrinth
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, projectId]
+              properties:
+                provider:
+                  type: string
+                  enum: [modrinth]
+                projectId:
+                  type: string
+                versionId:
+                  type: string
+                  nullable: true
+                installDependencies:
+                  type: boolean
+                  default: true
+      responses:
+        "202":
+          description: Mod installation started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstalledMod"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /servers/{id}/mods/{modId}:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - name: modId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      tags: [Mods]
+      operationId: updateInstalledMod
+      summary: Enable/disable a mod (.jar <-> .jar.disabled) or update its version
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                versionId:
+                  type: string
+      responses:
+        "200":
+          description: Updated mod state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstalledMod"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Mods]
+      operationId: removeInstalledMod
+      summary: Remove an installed mod or plugin JAR
+      x-required-role: admin
+      responses:
+        "204":
+          description: Mod removed
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/crossplay/geyser:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    post:
+      tags: [Mods]
+      operationId: setupGeyserCrossplay
+      summary: Install or update Geyser + Floodgate preset for Bedrock crossplay
+      x-required-role: admin
+      responses:
+        "202":
+          description: Geyser + Floodgate installation started
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /servers/{id}/players:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [Players]
+      operationId: getServerPlayers
+      summary: Get online players and summary counts for whitelist, ops, and bans
+      x-required-role: player
+      responses:
+        "200":
+          description: Player overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlayerOverview"
+
+  /servers/{id}/players/{list}:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - $ref: "#/components/parameters/PlayerList"
+    get:
+      tags: [Players]
+      operationId: getPlayerList
+      summary: Read a server player list (whitelist, ops, bans, banned-ips)
+      x-required-role: moderator
+      responses:
+        "200":
+          description: Entries in the requested list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [list, entries]
+                properties:
+                  list:
+                    $ref: "#/components/schemas/PlayerListType"
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlayerEntry"
+    post:
+      tags: [Players]
+      operationId: addPlayerToList
+      summary: Add a player or IP to whitelist, ops, bans, or banned-ips
+      description: Modifying `ops` requires `admin` role; other lists require `moderator`+.
+      x-required-role: moderator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  description: Player username or IP address (for banned-ips)
+                reason:
+                  type: string
+      responses:
+        "201":
+          description: Entry added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlayerEntry"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /servers/{id}/players/{list}/{player}:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - $ref: "#/components/parameters/PlayerList"
+      - name: player
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      tags: [Players]
+      operationId: removePlayerFromList
+      summary: Remove a player or IP from the specified list
+      x-required-role: moderator
+      responses:
+        "204":
+          description: Entry removed
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/players/kick:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    post:
+      tags: [Players]
+      operationId: kickPlayer
+      summary: Kick an online player from the server
+      x-required-role: moderator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [player]
+              properties:
+                player:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        "202":
+          description: Kick command dispatched
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /servers/{id}/backups:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [Backups]
+      operationId: listBackups
+      summary: List backups for a server
+      x-required-role: moderator
+      responses:
+        "200":
+          description: Backup list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [backups]
+                properties:
+                  backups:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Backup"
+    post:
+      tags: [Backups]
+      operationId: createBackup
+      summary: Start an async safe backup (flushes world if running)
+      x-required-role: moderator
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 200
+      responses:
+        "202":
+          description: Backup started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backup"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /servers/{id}/backups/{backupId}/download:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - $ref: "#/components/parameters/BackupId"
+    get:
+      tags: [Backups]
+      operationId: downloadBackup
+      summary: Download a backup .zip archive
+      x-required-role: admin
+      responses:
+        "200":
+          description: Backup zip stream
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/backups/{backupId}/restore:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - $ref: "#/components/parameters/BackupId"
+    post:
+      tags: [Backups]
+      operationId: restoreBackup
+      summary: Restore a server from a backup archive (zip-slip protected)
+      x-required-role: admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                forceStop:
+                  type: boolean
+                  default: false
+      responses:
+        "202":
+          description: Restore started
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /servers/{id}/backups/{backupId}:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - $ref: "#/components/parameters/BackupId"
+    delete:
+      tags: [Backups]
+      operationId: deleteBackup
+      summary: Delete a backup archive
+      x-required-role: admin
+      responses:
+        "204":
+          description: Backup deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/schedules:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+    get:
+      tags: [Automation]
+      operationId: listSchedules
+      summary: List scheduled tasks for a server
+      x-required-role: admin
+      responses:
+        "200":
+          description: Schedules
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schedules]
+                properties:
+                  schedules:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Schedule"
+    post:
+      tags: [Automation]
+      operationId: createSchedule
+      summary: Create a cron/interval chained task schedule
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleInput"
+      responses:
+        "201":
+          description: Schedule created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Schedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /servers/{id}/schedules/{scheduleId}:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - $ref: "#/components/parameters/ScheduleId"
+    patch:
+      tags: [Automation]
+      operationId: updateSchedule
+      summary: Update or enable/disable a schedule
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchedulePatch"
+      responses:
+        "200":
+          description: Updated schedule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Schedule"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Automation]
+      operationId: deleteSchedule
+      summary: Delete a schedule
+      x-required-role: admin
+      responses:
+        "204":
+          description: Schedule deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /servers/{id}/schedules/{scheduleId}/run:
+    parameters:
+      - $ref: "#/components/parameters/ServerId"
+      - $ref: "#/components/parameters/ScheduleId"
+    post:
+      tags: [Automation]
+      operationId: runScheduleNow
+      summary: Trigger a schedule immediately
+      x-required-role: admin
+      responses:
+        "202":
+          description: Schedule execution started
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /webhooks:
+    get:
+      tags: [Automation]
+      operationId: listWebhooks
+      summary: List configured Discord and HTTP webhooks
+      x-required-role: admin
+      responses:
+        "200":
+          description: Webhooks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhooks]
+                properties:
+                  webhooks:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Webhook"
+    post:
+      tags: [Automation]
+      operationId: createWebhook
+      summary: Create a Discord or generic HTTP webhook
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookInput"
+      responses:
+        "201":
+          description: Webhook created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+
+  /webhooks/{webhookId}:
+    parameters:
+      - $ref: "#/components/parameters/WebhookId"
+    patch:
+      tags: [Automation]
+      operationId: updateWebhook
+      summary: Update or toggle a webhook
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookPatch"
+      responses:
+        "200":
+          description: Updated webhook
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Automation]
+      operationId: deleteWebhook
+      summary: Delete a webhook
+      x-required-role: admin
+      responses:
+        "204":
+          description: Webhook deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /webhooks/{webhookId}/test:
+    parameters:
+      - $ref: "#/components/parameters/WebhookId"
+    post:
+      tags: [Automation]
+      operationId: testWebhook
+      summary: Send a test event payload to the webhook
+      x-required-role: admin
+      responses:
+        "200":
+          description: Test webhook delivered
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Required on LAN TCP requests (obtained via POST /api/v1/pair/claim).
+        Not required over local Unix socket / Windows Named Pipe IPC.
+
+  parameters:
+    ServerId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        example: srv_01j9a
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema:
+        type: string
+        example: dev_04k2b
+    BackupId:
+      name: backupId
+      in: path
+      required: true
+      schema:
+        type: string
+        example: bkp_8a1f
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      schema:
+        type: string
+        example: sch_3c9d
+    WebhookId:
+      name: webhookId
+      in: path
+      required: true
+      schema:
+        type: string
+        example: whk_2e7a
+    PlayerList:
+      name: list
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/PlayerListType"
+
+  responses:
+    BadRequest:
+      description: Validation or malformed request error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing, invalid, or revoked bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Role permission denied or path/zip security violation
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Invalid state transition or port conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PreconditionFailed:
+      description: Precondition not met (e.g. Minecraft EULA not accepted)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnprocessableEntity:
+      description: Unprocessable configuration (e.g. Java missing or version mismatch)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: Rate limit exceeded (e.g. pairing PIN brute-force lockout)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    BadGateway:
+      description: Upstream API unreachable (PaperMC, Fabric, Modrinth, webhook target)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    Role:
+      type: string
+      enum: [admin, moderator, player]
+
+    ServerState:
+      type: string
+      enum:
+        - installing
+        - stopped
+        - starting
+        - running
+        - stopping
+        - sleeping
+        - backing_up
+        - crashed
+
+    ServerLoader:
+      type: string
+      enum: [vanilla, paper, purpur, fabric, forge, neoforge, bedrock]
+
+    JvmPreset:
+      type: string
+      enum: [default, aikar, zgc, custom]
+
+    PlayerListType:
+      type: string
+      enum: [whitelist, ops, bans, banned-ips]
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: PORT_IN_USE
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+
+    SystemInfo:
+      type: object
+      required: [coreVersion, apiVersion, os, arch, isLocal, lanEnabled, lanPort]
+      properties:
+        coreVersion:
+          type: string
+          example: 0.1.0
+        apiVersion:
+          type: string
+          example: "1"
+        os:
+          type: string
+          enum: [linux, windows, darwin]
+        arch:
+          type: string
+          example: arm64
+        isLocal:
+          type: boolean
+        lanEnabled:
+          type: boolean
+        lanPort:
+          type: integer
+        mdnsHost:
+          type: string
+          nullable: true
+        role:
+          oneOf:
+            - $ref: "#/components/schemas/Role"
+            - type: "null"
+
+    JavaRuntime:
+      type: object
+      required: [path, version, major]
+      properties:
+        path:
+          type: string
+        version:
+          type: string
+          example: 21.0.5
+        major:
+          type: integer
+          example: 21
+        vendor:
+          type: string
+          nullable: true
+
+    NetworkStatus:
+      type: object
+      required: [lanIp, lanEnabled, lanPort, upnpAvailable, upnpEnabled]
+      properties:
+        lanIp:
+          type: string
+        lanEnabled:
+          type: boolean
+        lanPort:
+          type: integer
+        mdnsHost:
+          type: string
+          nullable: true
+        upnpAvailable:
+          type: boolean
+        upnpEnabled:
+          type: boolean
+        gamePorts:
+          type: array
+          items:
+            type: object
+            required: [serverId, port, bound]
+            properties:
+              serverId:
+                type: string
+              port:
+                type: integer
+              bound:
+                type: boolean
+
+    SystemConfig:
+      type: object
+      required: [lanEnabled, lanPort, serveWebUi, upnpEnabled]
+      properties:
+        lanEnabled:
+          type: boolean
+        lanPort:
+          type: integer
+          minimum: 1024
+          maximum: 65535
+        serveWebUi:
+          type: boolean
+        upnpEnabled:
+          type: boolean
+        defaultJavaPath:
+          type: string
+          nullable: true
+
+    SystemConfigUpdate:
+      type: object
+      properties:
+        lanEnabled:
+          type: boolean
+        lanPort:
+          type: integer
+          minimum: 1024
+          maximum: 65535
+        serveWebUi:
+          type: boolean
+        upnpEnabled:
+          type: boolean
+        defaultJavaPath:
+          type: string
+          nullable: true
+
+    PairingSession:
+      type: object
+      required: [sessionId, pin, role, expiresAt, qrPayload]
+      properties:
+        sessionId:
+          type: string
+        pin:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+        expiresAt:
+          type: string
+          format: date-time
+        qrPayload:
+          type: string
+
+    PairingClaimResponse:
+      type: object
+      required: [deviceId, role, token]
+      properties:
+        deviceId:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+        token:
+          type: string
+
+    PairedDevice:
+      type: object
+      required: [id, name, role, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+        lastIp:
+          type: string
+          nullable: true
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    ServerSummary:
+      type: object
+      required: [id, name, loader, mcVersion, port, state, playersOnline, playersMax]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        loader:
+          $ref: "#/components/schemas/ServerLoader"
+        mcVersion:
+          type: string
+        port:
+          type: integer
+        state:
+          $ref: "#/components/schemas/ServerState"
+        playersOnline:
+          type: integer
+        playersMax:
+          type: integer
+        ramUsedMb:
+          type: integer
+          nullable: true
+        ramMaxMb:
+          type: integer
+        cpuPercent:
+          type: number
+          nullable: true
+
+    ServerDetail:
+      allOf:
+        - $ref: "#/components/schemas/ServerSummary"
+        - type: object
+          required:
+            - dirPath
+            - ramMinMb
+            - jvmPreset
+            - javaPath
+            - eulaAccepted
+            - autoStart
+            - autoRestartOnCrash
+            - createdAt
+          properties:
+            dirPath:
+              type: string
+            ramMinMb:
+              type: integer
+            jvmPreset:
+              $ref: "#/components/schemas/JvmPreset"
+            customJvmArgs:
+              type: array
+              items:
+                type: string
+            javaPath:
+              type: string
+            eulaAccepted:
+              type: boolean
+            autoStart:
+              type: boolean
+            autoRestartOnCrash:
+              type: boolean
+            idleSleepMinutes:
+              type: integer
+              minimum: 0
+              description: 0 disables idle sleep
+            createdAt:
+              type: string
+              format: date-time
+
+    CreateServerRequest:
+      type: object
+      required: [name, loader, mcVersion]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        loader:
+          $ref: "#/components/schemas/ServerLoader"
+        mcVersion:
+          type: string
+        port:
+          type: integer
+          minimum: 1024
+          maximum: 65535
+          default: 25565
+        ramMinMb:
+          type: integer
+          minimum: 512
+          default: 2048
+        ramMaxMb:
+          type: integer
+          minimum: 512
+          default: 4096
+        jvmPreset:
+          $ref: "#/components/schemas/JvmPreset"
+        javaPath:
+          type: string
+          default: auto
+        acceptEula:
+          type: boolean
+          default: false
+        autoStart:
+          type: boolean
+          default: false
+        autoRestartOnCrash:
+          type: boolean
+          default: true
+        idleSleepMinutes:
+          type: integer
+          minimum: 0
+          default: 0
+
+    ImportServerRequest:
+      type: object
+      required: [name, dirPath]
+      properties:
+        name:
+          type: string
+        dirPath:
+          type: string
+        loader:
+          $ref: "#/components/schemas/ServerLoader"
+        mcVersion:
+          type: string
+        jarFile:
+          type: string
+          nullable: true
+        ramMinMb:
+          type: integer
+          default: 2048
+        ramMaxMb:
+          type: integer
+          default: 4096
+
+    UpdateServerRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        port:
+          type: integer
+        ramMinMb:
+          type: integer
+        ramMaxMb:
+          type: integer
+        jvmPreset:
+          $ref: "#/components/schemas/JvmPreset"
+        customJvmArgs:
+          type: array
+          items:
+            type: string
+        javaPath:
+          type: string
+        acceptEula:
+          type: boolean
+        autoStart:
+          type: boolean
+        autoRestartOnCrash:
+          type: boolean
+        idleSleepMinutes:
+          type: integer
+          minimum: 0
+
+    ConsoleLine:
+      type: object
+      required: [seq, level, text, ts]
+      properties:
+        seq:
+          type: integer
+        level:
+          type: string
+          enum: [INFO, WARN, ERROR, FATAL, RAW]
+        text:
+          type: string
+        ts:
+          type: string
+          format: date-time
+
+    FileEntry:
+      type: object
+      required: [name, path, isDir, sizeBytes, modifiedAt]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+        isDir:
+          type: boolean
+        sizeBytes:
+          type: integer
+        modifiedAt:
+          type: string
+          format: date-time
+
+    ModSearchResult:
+      type: object
+      required: [projectId, slug, title, description, downloads]
+      properties:
+        projectId:
+          type: string
+        slug:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        iconUrl:
+          type: string
+          format: uri
+          nullable: true
+        downloads:
+          type: integer
+        loaders:
+          type: array
+          items:
+            type: string
+
+    InstalledMod:
+      type: object
+      required: [id, name, fileName, enabled, source]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        fileName:
+          type: string
+        version:
+          type: string
+          nullable: true
+        enabled:
+          type: boolean
+        source:
+          type: string
+          enum: [modrinth, manual]
+        projectId:
+          type: string
+          nullable: true
+        updateAvailable:
+          type: boolean
+          default: false
+
+    PlayerOverview:
+      type: object
+      required: [online, maxPlayers]
+      properties:
+        online:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name:
+                type: string
+              uuid:
+                type: string
+                nullable: true
+        maxPlayers:
+          type: integer
+        counts:
+          type: object
+          properties:
+            whitelist:
+              type: integer
+            ops:
+              type: integer
+            bans:
+              type: integer
+            bannedIps:
+              type: integer
+
+    PlayerEntry:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        uuid:
+          type: string
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    Backup:
+      type: object
+      required: [id, serverId, fileName, sizeBytes, trigger, status, createdAt]
+      properties:
+        id:
+          type: string
+        serverId:
+          type: string
+        fileName:
+          type: string
+        sizeBytes:
+          type: integer
+        trigger:
+          type: string
+          enum: [manual, scheduled]
+        status:
+          type: string
+          enum: [in_progress, completed, failed]
+        note:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    ScheduleStep:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [command, wait, backup, power]
+        command:
+          type: string
+        seconds:
+          type: integer
+          minimum: 1
+        note:
+          type: string
+        action:
+          type: string
+          enum: [start, stop, restart]
+
+    ScheduleInput:
+      type: object
+      required: [name, cron, steps]
+      properties:
+        name:
+          type: string
+        cron:
+          type: string
+          example: "0 4 * * *"
+        enabled:
+          type: boolean
+          default: true
+        onlyIfEmpty:
+          type: boolean
+          default: false
+        steps:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ScheduleStep"
+
+    SchedulePatch:
+      type: object
+      properties:
+        name:
+          type: string
+        cron:
+          type: string
+        enabled:
+          type: boolean
+        onlyIfEmpty:
+          type: boolean
+        steps:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ScheduleStep"
+
+    Schedule:
+      allOf:
+        - $ref: "#/components/schemas/ScheduleInput"
+        - type: object
+          required: [id, serverId]
+          properties:
+            id:
+              type: string
+            serverId:
+              type: string
+            lastRunAt:
+              type: string
+              format: date-time
+              nullable: true
+
+    WebhookEvent:
+      type: string
+      enum:
+        - server.started
+        - server.stopped
+        - server.crashed
+        - backup.completed
+        - backup.failed
+
+    WebhookInput:
+      type: object
+      required: [name, type, url, events]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          enum: [discord, http]
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/WebhookEvent"
+        enabled:
+          type: boolean
+          default: true
+
+    WebhookPatch:
+      type: object
+      properties:
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookEvent"
+        enabled:
+          type: boolean
+
+    Webhook:
+      allOf:
+        - $ref: "#/components/schemas/WebhookInput"
+        - type: object
+          required: [id, createdAt]
+          properties:
+            id:
+              type: string
+            createdAt:
+              type: string
+              format: date-time

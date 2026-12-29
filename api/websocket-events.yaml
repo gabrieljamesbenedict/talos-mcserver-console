@@ -1,0 +1,554 @@
+asyncapi: 3.0.0
+info:
+  title: Local Minecraft Server Manager WebSocket Protocol
+  version: 0.1.0
+  description: >
+    Multiplexed real-time WebSocket protocol for the headless Core Daemon.
+    Over local IPC (Unix domain socket / Windows Named Pipe), connections are
+    implicitly authenticated as `admin`. Over LAN TCP, clients must send an
+    `auth` frame within 5 seconds or Core closes the socket with code 4001.
+    Tokens must never be passed in the URL query string.
+
+servers:
+  local:
+    host: 127.0.0.1:25580
+    pathname: /ws
+    protocol: ws
+    description: Local Core WebSocket endpoint (or via local IPC socket/pipe)
+  lan:
+    host: "{host}:{port}"
+    pathname: /ws
+    protocol: ws
+    description: LAN Core WebSocket endpoint (requires initial auth frame)
+    variables:
+      host:
+        default: 192.168.1.42
+      port:
+        default: "25580"
+
+channels:
+  coreWs:
+    address: /ws
+    description: >
+      Single multiplexed WebSocket channel per client. Clients subscribe to
+      per-server logical channels (`console`, `telemetry`, `state`, `players`,
+      `alerts`). Keepalive ping/pong runs every 30s; connections silent for
+      >90s are closed. Custom close codes: 4001 (auth failed/timeout),
+      4003 (device token revoked).
+    messages:
+      clientAuth:
+        $ref: "#/components/messages/ClientAuth"
+      clientSubscribe:
+        $ref: "#/components/messages/ClientSubscribe"
+      clientUnsubscribe:
+        $ref: "#/components/messages/ClientUnsubscribe"
+      clientConsoleInput:
+        $ref: "#/components/messages/ClientConsoleInput"
+      clientPing:
+        $ref: "#/components/messages/ClientPing"
+      serverAuthOk:
+        $ref: "#/components/messages/ServerAuthOk"
+      serverAuthError:
+        $ref: "#/components/messages/ServerAuthError"
+      serverPong:
+        $ref: "#/components/messages/ServerPong"
+      serverConsoleHistory:
+        $ref: "#/components/messages/ServerConsoleHistory"
+      serverConsoleLine:
+        $ref: "#/components/messages/ServerConsoleLine"
+      serverTelemetryTick:
+        $ref: "#/components/messages/ServerTelemetryTick"
+      serverStateChanged:
+        $ref: "#/components/messages/ServerStateChanged"
+      serverPlayerEvent:
+        $ref: "#/components/messages/ServerPlayerEvent"
+      serverInstallProgress:
+        $ref: "#/components/messages/ServerInstallProgress"
+      serverBackupEvent:
+        $ref: "#/components/messages/ServerBackupEvent"
+      serverCrashDetected:
+        $ref: "#/components/messages/ServerCrashDetected"
+      serverDeviceRevoked:
+        $ref: "#/components/messages/ServerDeviceRevoked"
+
+operations:
+  sendClientMessage:
+    action: send
+    channel:
+      $ref: "#/channels/coreWs"
+    summary: Client-to-Core WebSocket operations
+    messages:
+      - $ref: "#/channels/coreWs/messages/clientAuth"
+      - $ref: "#/channels/coreWs/messages/clientSubscribe"
+      - $ref: "#/channels/coreWs/messages/clientUnsubscribe"
+      - $ref: "#/channels/coreWs/messages/clientConsoleInput"
+      - $ref: "#/channels/coreWs/messages/clientPing"
+
+  receiveServerEvent:
+    action: receive
+    channel:
+      $ref: "#/channels/coreWs"
+    summary: Core-to-Client real-time event envelopes
+    messages:
+      - $ref: "#/channels/coreWs/messages/serverAuthOk"
+      - $ref: "#/channels/coreWs/messages/serverAuthError"
+      - $ref: "#/channels/coreWs/messages/serverPong"
+      - $ref: "#/channels/coreWs/messages/serverConsoleHistory"
+      - $ref: "#/channels/coreWs/messages/serverConsoleLine"
+      - $ref: "#/channels/coreWs/messages/serverTelemetryTick"
+      - $ref: "#/channels/coreWs/messages/serverStateChanged"
+      - $ref: "#/channels/coreWs/messages/serverPlayerEvent"
+      - $ref: "#/channels/coreWs/messages/serverInstallProgress"
+      - $ref: "#/channels/coreWs/messages/serverBackupEvent"
+      - $ref: "#/channels/coreWs/messages/serverCrashDetected"
+      - $ref: "#/channels/coreWs/messages/serverDeviceRevoked"
+
+components:
+  messages:
+    ClientAuth:
+      name: ClientAuth
+      summary: Authenticate a LAN WebSocket connection within 5 seconds of connect
+      contentType: application/json
+      payload:
+        type: object
+        required: [op, token]
+        properties:
+          op:
+            const: auth
+          token:
+            type: string
+            description: Bearer token obtained from POST /api/v1/pair/claim
+
+    ClientSubscribe:
+      name: ClientSubscribe
+      summary: Subscribe to one or more logical channels for a server
+      contentType: application/json
+      payload:
+        type: object
+        required: [op, serverId, channels]
+        properties:
+          op:
+            const: subscribe
+          serverId:
+            type: string
+            example: srv_01j9a
+          channels:
+            type: array
+            minItems: 1
+            items:
+              $ref: "#/components/schemas/SubscriptionChannel"
+
+    ClientUnsubscribe:
+      name: ClientUnsubscribe
+      summary: Unsubscribe from logical channels for a server
+      contentType: application/json
+      payload:
+        type: object
+        required: [op, serverId, channels]
+        properties:
+          op:
+            const: unsubscribe
+          serverId:
+            type: string
+          channels:
+            type: array
+            minItems: 1
+            items:
+              $ref: "#/components/schemas/SubscriptionChannel"
+
+    ClientConsoleInput:
+      name: ClientConsoleInput
+      summary: Send a live command to a running server's stdin
+      x-required-role: moderator
+      contentType: application/json
+      payload:
+        type: object
+        required: [op, serverId, command]
+        properties:
+          op:
+            const: console.input
+          serverId:
+            type: string
+          command:
+            type: string
+            minLength: 1
+
+    ClientPing:
+      name: ClientPing
+      summary: Keepalive heartbeat sent every 30 seconds
+      contentType: application/json
+      payload:
+        type: object
+        required: [op]
+        properties:
+          op:
+            const: ping
+
+    ServerAuthOk:
+      name: ServerAuthOk
+      summary: Confirms WebSocket authentication and active device role
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: auth.ok
+              serverId:
+                type: "null"
+              payload:
+                type: object
+                required: [deviceId, role]
+                properties:
+                  deviceId:
+                    type: string
+                  role:
+                    $ref: "#/components/schemas/Role"
+
+    ServerAuthError:
+      name: ServerAuthError
+      summary: Authentication failed; followed immediately by close code 4001
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: auth.error
+              serverId:
+                type: "null"
+              payload:
+                type: object
+                required: [code, message]
+                properties:
+                  code:
+                    type: string
+                    enum: [AUTH_TIMEOUT, TOKEN_INVALID, TOKEN_REVOKED]
+                  message:
+                    type: string
+
+    ServerPong:
+      name: ServerPong
+      summary: Heartbeat reply to ClientPing
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, ts]
+        properties:
+          type:
+            const: pong
+          ts:
+            type: string
+            format: date-time
+
+    ServerConsoleHistory:
+      name: ServerConsoleHistory
+      summary: Initial ring-buffer console dump sent once upon subscribing to `console`
+      x-channel: console
+      x-required-role: moderator
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: console.history
+              payload:
+                type: object
+                required: [lines]
+                properties:
+                  lines:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ConsoleLineItem"
+
+    ServerConsoleLine:
+      name: ServerConsoleLine
+      summary: Single live stdout/stderr line from the Minecraft process
+      x-channel: console
+      x-required-role: moderator
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: console.line
+              payload:
+                $ref: "#/components/schemas/ConsoleLineItem"
+
+    ServerTelemetryTick:
+      name: ServerTelemetryTick
+      summary: Periodic (1-2s) hardware and player telemetry update
+      description: >
+        Role `player` receives only `playersOnline` and `playersMax`;
+        hardware metrics (`cpuPercent`, `ramUsedMb`, `diskMb`, `tps`) are
+        omitted/null for `player`.
+      x-channel: telemetry
+      x-required-role: player
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: telemetry.tick
+              payload:
+                type: object
+                required: [playersOnline, playersMax]
+                properties:
+                  cpuPercent:
+                    type: number
+                    nullable: true
+                  ramUsedMb:
+                    type: integer
+                    nullable: true
+                  ramMaxMb:
+                    type: integer
+                    nullable: true
+                  diskMb:
+                    type: integer
+                    nullable: true
+                  uptimeSec:
+                    type: integer
+                    nullable: true
+                  playersOnline:
+                    type: integer
+                  playersMax:
+                    type: integer
+                  tps:
+                    type: number
+                    nullable: true
+
+    ServerStateChanged:
+      name: ServerStateChanged
+      summary: Emitted whenever a server transitions between lifecycle states
+      x-channel: state
+      x-required-role: player
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: server.state
+              payload:
+                type: object
+                required: [previousState, state]
+                properties:
+                  previousState:
+                    $ref: "#/components/schemas/ServerState"
+                  state:
+                    $ref: "#/components/schemas/ServerState"
+                  reason:
+                    type: string
+                    nullable: true
+                    example: ready_log_matched
+                  exitCode:
+                    type: integer
+                    nullable: true
+
+    ServerPlayerEvent:
+      name: ServerPlayerEvent
+      summary: Emitted when a player joins or leaves the server
+      x-channel: players
+      x-required-role: player
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: player.event
+              payload:
+                type: object
+                required: [action, player, playersOnline]
+                properties:
+                  action:
+                    type: string
+                    enum: [join, leave]
+                  player:
+                    type: string
+                  uuid:
+                    type: string
+                    nullable: true
+                  playersOnline:
+                    type: integer
+
+    ServerInstallProgress:
+      name: ServerInstallProgress
+      summary: Download or installer progress for server creation, mods, or Geyser
+      x-channel: state
+      x-required-role: admin
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: install.progress
+              payload:
+                type: object
+                required: [task, percent, stage]
+                properties:
+                  task:
+                    type: string
+                    enum: [server_create, mod_install, geyser_install]
+                  percent:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+                  stage:
+                    type: string
+                    example: Downloading paper-1.21.4.jar
+
+    ServerBackupEvent:
+      name: ServerBackupEvent
+      summary: Emitted when a backup starts, finishes, or fails
+      x-channel: alerts
+      x-required-role: moderator
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: backup.event
+              payload:
+                type: object
+                required: [status, backupId]
+                properties:
+                  status:
+                    type: string
+                    enum: [started, completed, failed]
+                  backupId:
+                    type: string
+                  sizeBytes:
+                    type: integer
+                    nullable: true
+                  error:
+                    type: string
+                    nullable: true
+
+    ServerCrashDetected:
+      name: ServerCrashDetected
+      summary: Emitted on unexpected server crash with plain-English diagnosis
+      x-channel: alerts
+      x-required-role: moderator
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: crash.detected
+              payload:
+                type: object
+                required: [exitCode, autoRestarting, attempt]
+                properties:
+                  exitCode:
+                    type: integer
+                  autoRestarting:
+                    type: boolean
+                  attempt:
+                    type: integer
+                  diagnosis:
+                    type: object
+                    nullable: true
+                    required: [code, suggestion]
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - EULA_NOT_ACCEPTED
+                          - PORT_IN_USE
+                          - JAVA_VERSION_MISMATCH
+                          - OUT_OF_MEMORY
+                          - MISSING_MOD_DEPENDENCY
+                          - UNKNOWN
+                      suggestion:
+                        type: string
+
+    ServerDeviceRevoked:
+      name: ServerDeviceRevoked
+      summary: Notifies a LAN/mobile client that its token was revoked before close 4003
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/EventEnvelopeBase"
+          - type: object
+            properties:
+              type:
+                const: device.revoked
+              serverId:
+                type: "null"
+              payload:
+                type: object
+                required: [deviceId, reason]
+                properties:
+                  deviceId:
+                    type: string
+                  reason:
+                    type: string
+                    example: revoked_by_admin
+
+  schemas:
+    Role:
+      type: string
+      enum: [admin, moderator, player]
+
+    SubscriptionChannel:
+      type: string
+      enum: [console, telemetry, state, players, alerts]
+
+    ServerState:
+      type: string
+      enum:
+        - installing
+        - stopped
+        - starting
+        - running
+        - stopping
+        - sleeping
+        - backing_up
+        - crashed
+
+    EventEnvelopeBase:
+      type: object
+      required: [type, serverId, ts, payload]
+      properties:
+        type:
+          type: string
+        serverId:
+          type: string
+          nullable: true
+        ts:
+          type: string
+          format: date-time
+        payload:
+          type: object
+
+    ConsoleLineItem:
+      type: object
+      required: [seq, level, text]
+      properties:
+        seq:
+          type: integer
+        level:
+          type: string
+          enum: [INFO, WARN, ERROR, FATAL, RAW]
+        text:
+          type: string
+        ts:
+          type: string
+          format: date-time
