@@ -631,7 +631,7 @@ function SettingsPage() {
                   <td>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <span>{d.name || '—'}</span>
-                      {isYou && <span className="badge badge-running">you</span>}
+                      {isYou && <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 400 }}>(you)</span>}
                     </span>
                   </td>
                   <td style={{ color: 'var(--text-muted)' }}>{d.id}</td>
