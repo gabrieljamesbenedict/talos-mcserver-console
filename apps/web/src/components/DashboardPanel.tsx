@@ -96,6 +96,82 @@ function Sparkline({
   );
 }
 
+function formatSessionDuration(isoTs: string, nowMs: number): string {
+  const startMs = Date.parse(isoTs);
+  if (!Number.isFinite(startMs)) return '';
+  const totalMin = Math.max(0, Math.floor((nowMs - startMs) / 60_000));
+  if (totalMin < 1) return '<1m';
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function SteveFaceIcon({ size = 24 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 8 8"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      style={{
+        display: 'block',
+        borderRadius: 2,
+        flexShrink: 0,
+        border: '1px solid var(--border-hairline)',
+      }}
+    >
+      <rect width="8" height="8" fill="#c6906c" />
+      <rect x="0" y="0" width="8" height="2" fill="#462b1a" />
+      <rect x="0" y="2" width="1" height="1" fill="#462b1a" />
+      <rect x="7" y="2" width="1" height="1" fill="#462b1a" />
+      <rect x="1" y="4" width="1" height="1" fill="#ffffff" />
+      <rect x="2" y="4" width="1" height="1" fill="#4d3b8c" />
+      <rect x="5" y="4" width="1" height="1" fill="#4d3b8c" />
+      <rect x="6" y="4" width="1" height="1" fill="#ffffff" />
+      <rect x="3" y="5" width="2" height="1" fill="#8f5b42" />
+      <rect x="2" y="6" width="4" height="1" fill="#5e3a28" />
+      <rect x="2" y="7" width="1" height="1" fill="#5e3a28" />
+      <rect x="5" y="7" width="1" height="1" fill="#5e3a28" />
+      <rect x="3" y="7" width="2" height="1" fill="#b47a5b" />
+    </svg>
+  );
+}
+
+function PlayerAvatar({ name }: { name: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [name]);
+
+  if (failed || !name) {
+    return <SteveFaceIcon size={24} />;
+  }
+
+  return (
+    <img
+      src={`https://mc-heads.net/avatar/${encodeURIComponent(name)}/24`}
+      alt=""
+      width={24}
+      height={24}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+      style={{
+        display: 'block',
+        width: 24,
+        height: 24,
+        borderRadius: 2,
+        imageRendering: 'pixelated',
+        border: '1px solid var(--border-hairline)',
+        flexShrink: 0,
+        background: 'var(--bg-base)',
+      }}
+    />
+  );
+}
+
 function activityGlyph(kind: ActivityEvent['kind']): { char: string; color: string } {
   switch (kind) {
     case 'join':
@@ -130,6 +206,12 @@ export function DashboardPanel({
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [hoveredPlayer, setHoveredPlayer] = useState<string | null>(null);
   const [playerBusy, setPlayerBusy] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Reset rolling sparklines and side-card state when switching servers.
   useEffect(() => {
@@ -276,17 +358,12 @@ export function DashboardPanel({
     }
   };
 
-  const handleOp = async (name: string) => {
-    setPlayerBusy(`op:${name}`);
-    try {
-      await client.addPlayer(server.id, 'ops', { name });
-      toast(`Granted OP to ${name}`, 'success');
-    } catch (err) {
-      toast(`OP failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-    } finally {
-      setPlayerBusy(null);
+  const joinEventByPlayer = new Map<string, ActivityEvent>();
+  for (const ev of activity) {
+    if (ev.kind === 'join' && ev.player) {
+      joinEventByPlayer.set(ev.player, ev);
     }
-  };
+  }
 
   const visibleLogs = recentLogs.slice(-40);
 
@@ -528,8 +605,10 @@ export function DashboardPanel({
               ) : (
                 <div style={{ display: 'grid' }}>
                   {onlinePlayers.map((name, idx) => {
-                    const showActions = hoveredPlayer === name || playerBusy === `kick:${name}` || playerBusy === `op:${name}`;
+                    const showActions = hoveredPlayer === name || playerBusy === `kick:${name}`;
                     const isLast = idx === onlinePlayers.length - 1;
+                    const joinEv = joinEventByPlayer.get(name);
+                    const dur = joinEv ? formatSessionDuration(joinEv.ts, nowMs) : '';
                     return (
                       <div
                         key={name}
@@ -540,51 +619,55 @@ export function DashboardPanel({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          gap: 8,
-                          padding: '5px 0',
+                          gap: 10,
+                          padding: '7px 0',
                           borderBottom: isLast ? 'none' : '1px solid var(--border-hairline)',
                         }}
                       >
-                        <span
-                          className="mono"
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                          <PlayerAvatar name={name} />
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              className="mono"
+                              style={{
+                                fontSize: 12,
+                                lineHeight: 1.25,
+                                color: 'var(--text-primary)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {name}
+                            </div>
+                            <div
+                              className="mono tabular"
+                              style={{
+                                fontSize: 10.5,
+                                lineHeight: 1.3,
+                                color: 'var(--text-muted)',
+                                marginTop: 1,
+                              }}
+                            >
+                              {joinEv ? `joined ${joinEv.time.slice(0, 5)}${dur ? ` · ${dur}` : ''}` : 'online'}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
                           style={{
-                            fontSize: 12,
-                            color: 'var(--text-primary)',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {name}
-                        </span>
-                        <div
-                          style={{
-                            display: 'inline-flex',
-                            gap: 4,
+                            padding: '2px 7px',
+                            fontSize: 10.5,
                             flexShrink: 0,
-                            opacity: showActions ? 1 : 0.35,
+                            opacity: showActions ? 1 : 0.4,
                             transition: 'opacity 0.12s ease-out',
                           }}
+                          disabled={playerBusy !== null}
+                          onClick={() => void handleKick(name)}
                         >
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            style={{ padding: '2px 6px', fontSize: 10.5 }}
-                            disabled={playerBusy !== null}
-                            onClick={() => void handleOp(name)}
-                          >
-                            OP
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            style={{ padding: '2px 6px', fontSize: 10.5 }}
-                            disabled={playerBusy !== null}
-                            onClick={() => void handleKick(name)}
-                          >
-                            Kick
-                          </button>
-                        </div>
+                          Kick
+                        </button>
                       </div>
                     );
                   })}
