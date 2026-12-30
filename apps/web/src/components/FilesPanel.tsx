@@ -217,36 +217,48 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
             </tr>
           </thead>
           <tbody>
-            {entries.map((f) => (
-              <tr key={f.path}>
-                <td>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm mono"
-                    style={{ padding: '3px 6px', fontSize: 12 }}
-                    onClick={() =>
-                      f.isDirectory
-                        ? void loadDir(f.path)
-                        : guardDirty(() => void openFile(f.path))
-                    }
-                  >
-                    {f.isDirectory ? <FolderIcon /> : <FileIcon />}
-                    <span>{f.isDirectory ? `${f.name}/` : f.name}</span>
-                  </button>
-                </td>
-                <td className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  {f.isDirectory ? 'dir' : 'file'}
-                </td>
-                <td className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  {f.isDirectory || f.size == null ? '—' : `${(f.size / 1024).toFixed(1)} KB`}
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  <button type="button" className="btn btn-danger btn-sm" onClick={() => setDeleteTarget(f)}>
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {entries.map((f) => {
+              const openEntry = () => {
+                if (f.isDirectory) void loadDir(f.path);
+                else guardDirty(() => void openFile(f.path));
+              };
+              return (
+                <tr key={f.path} className="table-row-clickable" onClick={openEntry}>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm mono"
+                      style={{ padding: '3px 6px', fontSize: 12 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEntry();
+                      }}
+                    >
+                      {f.isDirectory ? <FolderIcon /> : <FileIcon />}
+                      <span>{f.isDirectory ? `${f.name}/` : f.name}</span>
+                    </button>
+                  </td>
+                  <td className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    {f.isDirectory ? 'dir' : 'file'}
+                  </td>
+                  <td className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    {f.isDirectory || f.size == null ? '—' : `${(f.size / 1024).toFixed(1)} KB`}
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteTarget(f);
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
