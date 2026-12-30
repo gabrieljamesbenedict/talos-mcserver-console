@@ -297,6 +297,13 @@ ipcMain.handle('talos:openExternal', async (_event, url: string) => {
   }
 });
 
+ipcMain.handle('talos:openPath', async (_event, dirPath: string) => {
+  if (typeof dirPath === 'string' && dirPath.trim()) {
+    return shell.openPath(dirPath);
+  }
+  return 'Invalid path';
+});
+
 ipcMain.handle('talos:discoverCores', async (_event, timeoutMs?: number) => {
   return discoverCoresOnLan(typeof timeoutMs === 'number' ? timeoutMs : 1500);
 });
