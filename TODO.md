@@ -49,3 +49,14 @@ Temporary backlog for bit-by-bit GUI refinements. Delete this file once items ar
   - **`ACTIVITY`** tab: World Activity feed parsed from server logs (joins, leaves, deaths, kills, advancements) with a fixed-width `time` + monochrome/semantic glyph (`+`, `-`, `!`, `*`) and hanging indent so long messages wrap cleanly in the narrow right rail.
   - Cap card height with clean internal scrolling so both columns stay balanced.
 
+## Bugs to Investigate
+
+### Players Page (`/servers/:id/players`)
+- [ ] **Online player list not showing connected player:** `test-paper-1.21.1` (`srv_1d27cb2ad538`, Paper 1.21.1, `RUNNING`) shows `Online 0` / `No players currently online.` even after joining in-game. Check stdout join-line regex / player tracking in `core` and WS `'players'` subscription / initial `getPlayers()` fetch in `PlayersPanel.tsx`.
+
+### Browser Console Errors (`127.0.0.1:25580`)
+- [ ] **HTTP `500` on schedules endpoint:** `GET /api/...39ae279/schedules` returns `500 Internal Server Error`.
+- [ ] **HTTP `409` on delete server (×2):** `DELETE /api/...?deleteFiles=true` returns `409 Conflict` (check why delete is firing/conflicting—e.g. deleting a running server or missing UI guard/error message).
+- [ ] *(Related note)* Check DevTools warning: `WebSocket connection to 'ws://127.0.0.1:25580/ws' failed: WebSocket is closed before the connection is established.`
+
+
