@@ -76,33 +76,47 @@ Temporary backlog for bit-by-bit GUI refinements. Delete this file once items ar
 ## Settings (`/servers/:id/settings`)
 
 - [ ] **Add `Open Folder` button** next to `Server Directory` to open the host's default file explorer on the server's directory (note: works directly in Electron Desktop / localhost `core`; hide or disable for remote LAN clients).
-- [ ] **Use structured inputs for enum/fixed-value `server.properties` fields** (dropdown or horizontal radio/segmented group instead of free-form text input). Research and confirm exact values per MC version, starting with:
-  - `difficulty`: `peaceful` | `easy` | `normal` | `hard`
-  - `gamemode`: `survival` | `creative` | `adventure` | `spectator`
-  - `level-type`: `minecraft:normal` | `minecraft:flat` | `minecraft:large_biomes` | `minecraft:amplified` | `minecraft:single_biome_surface`
-  - `op-permission-level`: `1` | `2` | `3` | `4`
-  - `function-permission-level`: `1` | `2` | `3` | `4`
-  - `region-file-compression`: `deflate` | `lz4` | `none`
+- [ ] **Use structured inputs for enum/fixed-value `server.properties` fields** (dropdown or horizontal radio/segmented group instead of free-form text input). Verified against real Paper 1.21.1 `server.properties` — these are the exact 6 enum keys:
+  - `difficulty` *(segmented radio)*: `peaceful` | `easy` | `normal` | `hard`
+  - `gamemode` *(segmented radio)*: `survival` | `creative` | `adventure` | `spectator`
+  - `op-permission-level` *(segmented radio, numeric)*: `1` | `2` | `3` | `4`
+  - `function-permission-level` *(segmented radio, numeric)*: `1` | `2` | `3` | `4`
+  - `region-file-compression` *(segmented radio)*: `deflate` | `lz4` | `none`
+  - `level-type` *(dropdown + preserve unknown/modded values)*: `minecraft:normal` | `minecraft:flat` | `minecraft:large_biomes` | `minecraft:amplified` | `minecraft:single_biome_surface`
+  - **Gotcha found:** Java `.properties` escapes `:` as `\:` (`level-type=minecraft\:normal`), and `core/src/properties.ts` does not unescape `\:` yet — normalize/unescape `\:` on read (or match normalized value) so the dropdown selects the current value properly.
 
 ## Files (`/servers/:id/files`) *(Low priority for list layout)*
 
 - [ ] **Open file editor in a reusable modal instead of inline above the table:** Extract/extend a reusable modal shell (building on `DialogModal.tsx` / `.modal-backdrop`) that supports larger content modals (header, scrollable body, footer actions, `Esc` / unsaved-changes guard) so other components can reuse it later.
-- [ ] **Large file handling:** Prevent opening files above a configurable size threshold (and binary files) in the text editor; instead show a **`Download`** button (with a download endpoint in `core` if not yet present).
-- [ ] *(Minor / low prio)* Populate the `SIZE` column for files (currently showing `—` in the screenshot).
+- [ ] **Large file handling:** Prevent opening files above a configurable size threshold (and binary files) in the text editor; instead show a **`Download`** button.
+  - **Verified:** `core/src/index.ts` only has `GET /api/v1/servers/:id/file` (UTF-8 text JSON) and no single-file binary download endpoint yet — add `GET /api/v1/servers/:id/file/download?path=...` using `resolveJailedPath` + `fs.createReadStream` (`Content-Disposition: attachment`).
+- [ ] *(Minor / low prio)* Fix `SIZE` column showing `—`:
+  - **Root cause found:** `core/src/fileJail.ts` returns `sizeBytes` (and `modifiedAt`), while `packages/sdk/src/types.ts` (`FileEntry`) and `apps/web/src/components/FilesPanel.tsx` read `f.size` (and `updatedAt`). Align `FileEntry` and `FilesPanel.tsx` to `sizeBytes`.
 
 ## Global UI / Theme Fixes
 
 - [ ] **Checkboxes match the app color scheme:** Replace default blue browser checkboxes with themed charcoal-bronze controls (`accent-color: var(--accent)` and/or custom styled checkbox) across the whole app (`packages/ui/src/styles/base.css`).
 - [ ] **Seamless dark scrollbars:** Style scrollbars globally in `packages/ui/src/styles/base.css` (`scrollbar-color` / `scrollbar-width` for Firefox + `::-webkit-scrollbar*` for Chromium/Electron) to blend with `--bg-base`, `--border-hairline`, and muted bronze hover states.
 
-## Bugs to Investigate
+## Bugs Investigated (Root Causes & Likely Fixes)
 
 ### Players Page (`/servers/:id/players`)
-- [ ] **Online player list not showing connected player:** `test-paper-1.21.1` (`srv_1d27cb2ad538`, Paper 1.21.1, `RUNNING`) shows `Online 0` / `No players currently online.` even after joining in-game. Check stdout join-line regex / player tracking in `core` and WS `'players'` subscription / initial `getPlayers()` fetch in `PlayersPanel.tsx`.
+- [ ] **Online player list not showing connected player (`test-paper-1.21.1` / `srv_1d27cb2ad538`):**
+  - **Root cause:** Paper's `TerminalConsoleAppender` emits 24-bit ANSI color escape codes on stdout, e.g. `"[16:38:50 INFO]: \u001b[38;2;255;255;85mPorado joined the game\u001b[0m"` (and same for `left the game` / advancements). `core/src/processManager.ts` matches `text.match(/\]: ([A-Za-z0-9_]{1,16}) joined the game/)`, which fails because the ANSI escape sequence sits between `]: ` and the username.
+  - **Likely fix:** Strip ANSI escape sequences (`text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')`) before running all log matchers (`Done`, `joined`, `left`, `Saved`, and future World Activity matchers) in `ProcessManager.appendLine()` (and optionally strip ANSI codes from stored/emitted console text or render them in Console).
 
 ### Browser Console Errors (`127.0.0.1:25580`)
-- [ ] **HTTP `500` on schedules endpoint:** `GET /api/...39ae279/schedules` returns `500 Internal Server Error`.
-- [ ] **HTTP `409` on delete server (×2):** `DELETE /api/...?deleteFiles=true` returns `409 Conflict` (check why delete is firing/conflicting—e.g. deleting a running server or missing UI guard/error message).
-- [ ] *(Related note)* Check DevTools warning: `WebSocket connection to 'ws://127.0.0.1:25580/ws' failed: WebSocket is closed before the connection is established.`
+- [ ] **HTTP `500` on `/api/...39ae279/schedules`:**
+  - **Root cause:** Schema mismatch in `core/src/db.ts` vs `core/src/index.ts` & `core/src/scheduler.ts`:
+    - `db.ts` (Migration 1) created `schedules` with `(id, server_id, name NOT NULL, cron, only_if_empty, enabled, steps_json NOT NULL, created_at)` — missing `action`, `payload`, and `last_run_at`.
+    - `POST /api/v1/servers/:id/schedules` inserts `(id, server_id, cron, action, payload, enabled, created_at)` → throws SQLite `no column named action` (`500`).
+    - `CronScheduler.runSchedule()` also runs `UPDATE schedules SET last_run_at = ?` (missing column) and `INSERT INTO audit_log (id, actor, action, target_id, ...)` when `audit_log` actually has `(id INTEGER PRIMARY KEY AUTOINCREMENT, device_id, action, target, details_json, created_at)`.
+  - **Likely fix:** Add Migration 3 in `core/src/db.ts` to recreate `schedules` with `(id, server_id, cron, action, payload, enabled, last_run_at, created_at)`, and fix the `audit_log` insert in `core/src/scheduler.ts` to use `(device_id, action, target, details_json, created_at)`.
+- [ ] **HTTP `409` on `DELETE /api/...?deleteFiles=true` (×2):**
+  - **Root cause:** `DELETE /api/v1/servers/:id` in `core/src/index.ts` intentionally rejects deleting a server in `running` / `starting` / `stopping` state with `409 SERVER_RUNNING ("Stop the server before deleting it")`, but the `Delete Server` button in `apps/web/src/App.tsx` (Settings → Danger Zone) is never disabled while the server is running and shows no hint.
+  - **Likely fix:** Disable the `Delete Server` button in Settings when `server.state` is `running`, `starting`, `stopping`, or `downloading`, and display a subtle helper note (`Stop the server before deleting it.`).
+- [ ] **DevTools warning: `WebSocket connection to 'ws://127.0.0.1:25580/ws' failed: WebSocket is closed before the connection is established.` (`ws.js:144`):**
+  - **Root cause:** `apps/web/src/main.tsx` uses `<React.StrictMode>`, which runs mount → cleanup → remount in dev mode. On the first mount, `wsClient.connect()` opens a `WebSocket` (`CONNECTING`); StrictMode's immediate cleanup in `TalosContext.tsx` calls `wsClient.disconnect()` → `this.ws.close()` (`packages/sdk/src/ws.ts` line 144) before the handshake completes.
+  - **Likely fix:** In `TalosWsClient.disconnect()`, if `ws.readyState === WebSocket.CONNECTING`, detach active handlers and close the socket inside a one-shot `open` listener instead of calling `ws.close()` mid-handshake.
 
 
