@@ -15,6 +15,10 @@ export interface TalosDesktopBridge {
   pickDirectory: () => Promise<string | null>;
   openExternal: (url: string) => Promise<void>;
   discoverCores: (timeoutMs?: number) => Promise<DiscoveredCore[]>;
+  wsConnect: () => void;
+  wsSend: (msg: Record<string, unknown>) => void;
+  wsDisconnect: () => void;
+  onWsMessage: (cb: (raw: string) => void) => () => void;
 }
 
 declare global {
