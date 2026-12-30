@@ -291,9 +291,9 @@ export function DashboardPanel({
   const visibleLogs = recentLogs.slice(-40);
 
   return (
-    <div className="workspace-grid">
-      <div style={{ display: 'grid', gap: 20, minWidth: 0 }}>
-        <div className="metric-strip metric-strip-4">
+    <div className="dashboard-grid">
+      <div className="dashboard-col">
+        <div className="metric-strip metric-strip-4" style={{ flexShrink: 0 }}>
           <div className="metric-cell">
             <div className="metric-label">CPU</div>
             <div className="metric-value">
@@ -326,13 +326,14 @@ export function DashboardPanel({
           </div>
         </div>
 
-        <div style={{ minWidth: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               marginBottom: 8,
+              flexShrink: 0,
             }}
           >
             <h2 className="section-heading" style={{ margin: 0 }}>
@@ -349,8 +350,10 @@ export function DashboardPanel({
           <div
             className="console-box"
             style={{
-              height: 360,
-              minHeight: 320,
+              flex: 1,
+              height: 'auto',
+              minHeight: 0,
+              overflowY: 'auto',
               borderBottomLeftRadius: 0,
               borderBottomRightRadius: 0,
             }}
@@ -385,6 +388,7 @@ export function DashboardPanel({
               borderTop: 'none',
               borderRadius: '0 0 var(--radius-sm) var(--radius-sm)',
               padding: '6px 10px',
+              flexShrink: 0,
             }}
           >
             <span
@@ -418,8 +422,8 @@ export function DashboardPanel({
         </div>
       </div>
 
-      <aside style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-        <div className="card">
+      <aside className="dashboard-col">
+        <div className="card" style={{ flexShrink: 0 }}>
           <h2 className="section-heading">Instance Details</h2>
           <div className="meta-list">
             <div className="meta-row">
@@ -465,7 +469,17 @@ export function DashboardPanel({
           </div>
         </div>
 
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            flex: 1,
+            minHeight: 0,
+            padding: 0,
+            overflow: 'hidden',
+          }}
+        >
           <div
             role="tablist"
             aria-label="Players and activity"
@@ -475,6 +489,7 @@ export function DashboardPanel({
               gap: 6,
               padding: '10px 14px',
               borderBottom: '1px solid var(--border-hairline)',
+              flexShrink: 0,
             }}
           >
             <button
@@ -499,7 +514,8 @@ export function DashboardPanel({
 
           <div
             style={{
-              maxHeight: 280,
+              flex: 1,
+              minHeight: 0,
               overflowY: 'auto',
               padding: '10px 14px',
             }}
