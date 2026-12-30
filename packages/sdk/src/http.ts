@@ -30,6 +30,7 @@ export interface TalosClientOptions {
   baseUrl?: string;
   token?: string | null;
   transport?: TransportFn;
+  onUnauthorized?: (err: TalosApiError) => void;
 }
 
 export class TalosApiError extends Error {
@@ -47,11 +48,13 @@ export class TalosClient {
   private baseUrl: string;
   private token: string | null;
   private transport?: TransportFn;
+  private onUnauthorized?: (err: TalosApiError) => void;
 
   constructor(opts: TalosClientOptions = {}) {
     this.baseUrl = (opts.baseUrl ?? '').replace(/\/$/, '');
     this.token = opts.token ?? null;
     this.transport = opts.transport;
+    this.onUnauthorized = opts.onUnauthorized;
   }
 
   setToken(token: string | null): void {
@@ -97,11 +100,15 @@ export class TalosClient {
 
     if (!res.ok) {
       const errObj = (parsed ?? {}) as { error?: { code?: string; message?: string } };
-      throw new TalosApiError(
+      const apiErr = new TalosApiError(
         res.status,
         errObj.error?.code ?? 'REQUEST_FAILED',
         errObj.error?.message ?? `HTTP ${res.status}`,
       );
+      if (res.status === 401 && this.token) {
+        this.onUnauthorized?.(apiErr);
+      }
+      throw apiErr;
     }
     return parsed as T;
   }

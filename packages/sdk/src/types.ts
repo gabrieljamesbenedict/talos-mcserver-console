@@ -158,24 +158,66 @@ export interface ScheduleRecord {
 }
 
 export interface TelemetryPayload {
-  serverId: string;
-  cpuPercent?: number;
-  ramBytes?: number;
-  ramMaxBytes?: number;
-  diskBytes?: number;
-  tps?: number;
-  playersOnline?: number;
-  playersMax?: number;
-  uptimeSeconds?: number;
+  cpuPercent: number | null;
+  ramUsedMb: number | null;
+  ramMaxMb: number | null;
+  diskMb: number | null;
+  uptimeSec: number | null;
+  playersOnline: number;
+  playersMax: number;
+  tps: number | null;
 }
 
-export type WsChannel = 'console' | 'telemetry' | 'status' | 'state';
+export interface ConsoleLinePayload {
+  seq?: number;
+  level?: 'INFO' | 'WARN' | 'ERROR' | 'FATAL' | 'RAW' | string;
+  text: string;
+  ts?: string;
+}
+
+export interface ConsoleHistoryPayload {
+  lines: ConsoleLinePayload[];
+}
+
+export interface ServerStatePayload {
+  previousState?: ServerState;
+  state: ServerState;
+  reason?: string | null;
+  exitCode?: number | null;
+}
+
+export interface ServerInstallPayload {
+  serverId?: string;
+  loader?: string;
+  phase?: string;
+  message?: string;
+}
+
+export interface PlayerEventPayload {
+  action: 'join' | 'leave';
+  player: string;
+  uuid?: string | null;
+  playersOnline: number;
+}
+
+export interface CrashDetectedPayload {
+  exitCode: number;
+  autoRestarting: boolean;
+  attempt: number;
+  diagnosis?: {
+    code?: string;
+    title?: string;
+    message?: string;
+    suggestion?: string;
+  };
+}
+
+export type WsChannel = 'console' | 'telemetry' | 'state' | 'players' | 'alerts';
 
 export interface WsMessage {
   type: string;
-  serverId?: string;
-  lines?: string[];
-  line?: string;
+  serverId?: string | null;
+  ts?: string;
   payload?: unknown;
   [key: string]: unknown;
 }
