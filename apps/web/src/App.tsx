@@ -28,6 +28,7 @@ import { ConfirmDialog } from './components/DialogModal';
 import { CreateServerPanel } from './components/CreateServerPanel';
 import { DashboardPanel } from './components/DashboardPanel';
 import { SchedulesPanel } from './components/SchedulesPanel';
+import { ResourcesPanel } from './components/ResourcesPanel';
 
 function isLocalCoreUrl(url: string): boolean {
   try {
@@ -596,7 +597,7 @@ function ServerWorkspace() {
   const { toast } = useToast();
   const [server, setServer] = useState<ServerDetail | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
-  const validTabs = ['dashboard', 'console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
+  const validTabs = ['dashboard', 'console', 'players', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
   type TabName = (typeof validTabs)[number];
   const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
     ? ((rawTab ?? 'dashboard') as TabName)
@@ -864,6 +865,15 @@ function ServerWorkspace() {
           telemetry={telemetry}
           recentLogs={logs}
           onOpenConsole={() => navigate(`/servers/${id}/console`)}
+          onOpenResources={() => navigate(`/servers/${id}/resources`)}
+        />
+      )}
+
+      {tab === 'resources' && (
+        <ResourcesPanel
+          server={server}
+          telemetry={telemetry}
+          onOpenFiles={() => navigate(`/servers/${id}/files`)}
         />
       )}
 
@@ -1689,6 +1699,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               </Link>
               <Link className={isActive(`/servers/${currentServerId}/console`)} to={`/servers/${currentServerId}/console`}>Console</Link>
               <Link className={isActive(`/servers/${currentServerId}/players`)} to={`/servers/${currentServerId}/players`}>Players</Link>
+              <Link className={isActive(`/servers/${currentServerId}/resources`)} to={`/servers/${currentServerId}/resources`}>Resources</Link>
               {contentLabel && (
                 <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>{contentLabel}</Link>
               )}

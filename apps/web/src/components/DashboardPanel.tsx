@@ -14,6 +14,7 @@ export interface DashboardPanelProps {
   telemetry: TelemetryPayload | null;
   recentLogs: string[];
   onOpenConsole: () => void;
+  onOpenResources?: () => void;
 }
 
 type SideTab = 'players' | 'activity';
@@ -130,6 +131,7 @@ export function DashboardPanel({
   telemetry,
   recentLogs,
   onOpenConsole,
+  onOpenResources,
 }: DashboardPanelProps) {
   const { client, wsClient, baseUrl } = useTalos();
   const { toast } = useToast();
@@ -304,7 +306,29 @@ export function DashboardPanel({
   return (
     <div className="dashboard-grid">
       <div className="dashboard-col">
-        <div className="metric-strip metric-strip-4" style={{ flexShrink: 0 }}>
+        <div style={{ flexShrink: 0 }}>
+          {onOpenResources && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 6,
+              }}
+            >
+              <span className="section-heading" style={{ margin: 0 }}>
+                Resources
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={onOpenResources}
+              >
+                Open Resources
+              </button>
+            </div>
+          )}
+          <div className="metric-strip metric-strip-4">
           <div className="metric-cell">
             <div className="metric-label">CPU</div>
             <div className="metric-value">
@@ -342,6 +366,7 @@ export function DashboardPanel({
             </div>
             <div className="metric-sub">{isManaged ? 'managed dir' : 'imported dir'}</div>
           </div>
+        </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
