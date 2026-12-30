@@ -49,6 +49,30 @@ Temporary backlog for bit-by-bit GUI refinements. Delete this file once items ar
   - **`ACTIVITY`** tab: World Activity feed parsed from server logs (joins, leaves, deaths, kills, advancements) with a fixed-width `time` + monochrome/semantic glyph (`+`, `-`, `!`, `*`) and hanging indent so long messages wrap cleanly in the narrow right rail.
   - Cap card height with clean internal scrolling so both columns stay balanced.
 
+## Schedules (`/servers/:id/schedules`)
+
+### Frequency Builder (Replace Bare Cron Input)
+- [ ] Keep the 5-field cron backend in `core/src/scheduler.ts` and add a mode switcher reusing the Console pill-tab pattern (`btn btn-sm` + `btn-primary` active):
+  - **`DAILY`**: time picker (`04:00` → `0 4 * * *`)
+  - **`WEEKLY`**: day-of-week toggles (`M T W T F S S`) + time picker
+  - **`HOURLY`**: minute offset (`:00`, `:15`, `:30`, `:45` → `0 * * * *`)
+  - **`INTERVAL`**: `Every [ N ] [ hours / minutes ]`
+  - **`CUSTOM CRON`**: raw 5-field input with live validation for power users
+- [ ] Show a live one-line preview beneath the builder: human-readable summary, muted monospace cron string, and computed next run time (explicitly noting host local time).
+
+### Actions, Presets & Table
+- [ ] Use readable action labels (`Backup World`, `Restart Server`, `Start Server`, `Stop Server`, `Run Command`, `Sequence`).
+- [ ] Expose optional `Backup Label` input when `Backup World` is selected (reuses existing `payload` support in `core/src/scheduler.ts`).
+- [ ] Add 1-click starter presets in the empty state (`Daily backup at 04:00`, `Daily restart at 05:00`, `Backup every 6 hours`).
+- [ ] Update table columns to show: human-readable schedule (with muted monospace cron underneath), action/summary, `Last Run`, computed `Next Run`, and actions (`Pause` / `Resume` + `Delete` via `ConfirmDialog`).
+- [ ] Add a `Pause` / `Resume` toggle wired to the existing `enabled` column (`PATCH` route in `core`).
+
+### New Task Type: `sequence`
+- [ ] Add `sequence` as a `ScheduleAction` in `core/src/scheduler.ts`, `packages/sdk`, and `apps/web`:
+  - Ordered list of steps stored in `payload` as JSON (e.g., `[{ action: 'command', payload: 'say Restarting in 1m' }, { action: 'wait', seconds: 60 }, { action: 'backup', label: 'pre-restart' }, { action: 'restart' }]`).
+  - Support sequential execution with an optional `wait` / delay step, awaiting each step before starting the next, and aborting/logging clearly to `audit_log` if a step fails (e.g., don't restart if backup fails unless configured to continue).
+  - Build a clean step-list editor in the UI (`+ Add Step`, move up/down or reorder, remove step, inline duration/command/label fields).
+
 ## Bugs to Investigate
 
 ### Players Page (`/servers/:id/players`)
