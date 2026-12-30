@@ -16,11 +16,46 @@ export type ServerState =
 export type PowerAction = 'start' | 'stop' | 'restart' | 'kill' | 'wake';
 
 export interface CoreInfo {
-  version: string;
+  name?: string;
+  version?: string;
+  coreVersion?: string;
   apiVersion: string;
-  platform: string;
+  platform?: string;
+  isLocal?: boolean;
+  lanEnabled?: boolean;
+  dataDir?: string;
+  javaCount?: number;
   uptimeSeconds?: number;
   javaRuntimes?: Array<{ path: string; version: string; major: number; vendor: string }>;
+}
+
+export interface JavaRuntimeInfo {
+  path: string;
+  version: string;
+  major: number;
+  vendor: string;
+}
+
+export interface LoaderVersionsResult {
+  loader: SupportedLoader;
+  versions: string[];
+  latest: string | null;
+  cachedAt: string;
+}
+
+export interface DirectoryListing {
+  currentPath: string;
+  parentPath: string | null;
+  directories: Array<{ name: string; path: string }>;
+}
+
+export interface ActivityEvent {
+  id: string;
+  ts: string;
+  time: string;
+  kind: 'join' | 'leave' | 'death' | 'advancement';
+  message: string;
+  player?: string;
 }
 
 export interface CoreConfig {
@@ -103,8 +138,8 @@ export interface FileEntry {
   name: string;
   path: string;
   isDirectory: boolean;
-  size?: number;
-  updatedAt?: string;
+  sizeBytes?: number;
+  modifiedAt?: string;
 }
 
 export interface BackupRecord {
@@ -144,7 +179,15 @@ export interface InstalledModEntry {
   updatedAt: string;
 }
 
-export type ScheduleAction = 'start' | 'stop' | 'restart' | 'backup' | 'command';
+export type ScheduleAction = 'start' | 'stop' | 'restart' | 'backup' | 'command' | 'sequence';
+
+export interface SequenceStep {
+  action: 'start' | 'stop' | 'restart' | 'backup' | 'command' | 'wait';
+  payload?: string;
+  label?: string;
+  seconds?: number;
+  continueOnError?: boolean;
+}
 
 export interface ScheduleRecord {
   id: string;
