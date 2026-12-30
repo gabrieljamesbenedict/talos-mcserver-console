@@ -2,6 +2,26 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTalos } from '../context/TalosContext';
 import { useToast } from '../context/ToastContext';
 
+const SEGMENTED_ENUMS: Record<string, { options: readonly (string | number)[]; numeric?: boolean }> = {
+  difficulty: { options: ['peaceful', 'easy', 'normal', 'hard'] },
+  gamemode: { options: ['survival', 'creative', 'adventure', 'spectator'] },
+  'op-permission-level': { options: [1, 2, 3, 4], numeric: true },
+  'function-permission-level': { options: [1, 2, 3, 4], numeric: true },
+  'region-file-compression': { options: ['deflate', 'lz4', 'none'] },
+};
+
+const LEVEL_TYPE_OPTIONS = [
+  'minecraft:normal',
+  'minecraft:flat',
+  'minecraft:large_biomes',
+  'minecraft:amplified',
+  'minecraft:single_biome_surface',
+] as const;
+
+function normalizeLevelType(value: unknown): string {
+  return String(value ?? '').replace(/\\:/g, ':');
+}
+
 export function PropertiesPanel({ serverId, serverState }: { serverId: string; serverState?: string }) {
   const { client } = useTalos();
   const { toast } = useToast();
@@ -18,7 +38,12 @@ export function PropertiesPanel({ serverId, serverState }: { serverId: string; s
   const load = async () => {
     try {
       const res = await client.getProperties(serverId);
-      setProps(res.properties ?? {});
+      const rawProps = res.properties ?? {};
+      const nextProps =
+        'level-type' in rawProps
+          ? { ...rawProps, 'level-type': normalizeLevelType(rawProps['level-type']) }
+          : rawProps;
+      setProps(nextProps);
       dirtyRef.current = false;
       setDirty(false);
     } catch (err) {
@@ -113,14 +138,60 @@ export function PropertiesPanel({ serverId, serverState }: { serverId: string; s
         <div style={{ display: 'grid', gap: 8, maxHeight: 420, overflowY: 'auto', paddingRight: 4, marginBottom: 14 }}>
           {keys.map((k) => {
             const val = props[k];
+            const segmentedDef = SEGMENTED_ENUMS[k];
+            const isLevelType = k === 'level-type';
             const isBool = typeof val === 'boolean' || val === 'true' || val === 'false';
             const boolVal = val === true || val === 'true';
+            const levelTypeVal = isLevelType ? normalizeLevelType(val) : '';
+            const isCustomLevelType =
+              isLevelType &&
+              !LEVEL_TYPE_OPTIONS.includes(levelTypeVal as (typeof LEVEL_TYPE_OPTIONS)[number]);
             return (
               <div key={k} style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 12, alignItems: 'center' }}>
                 <label className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {k}
                 </label>
-                {isBool ? (
+                {segmentedDef ? (
+                  <div className="segmented" role="radiogroup" aria-label={k} style={{ justifySelf: 'start' }}>
+                    {segmentedDef.options.map((opt) => {
+                      const active = String(val) === String(opt);
+                      return (
+                        <button
+                          key={String(opt)}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={active ? 'active' : ''}
+                          onClick={() => {
+                            markDirty();
+                            setProps((prev) => ({ ...prev, [k]: segmentedDef.numeric ? Number(opt) : opt }));
+                          }}
+                        >
+                          {String(opt)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : isLevelType ? (
+                  <select
+                    className="select"
+                    aria-label={k}
+                    value={levelTypeVal}
+                    onChange={(e) => {
+                      markDirty();
+                      setProps((prev) => ({ ...prev, [k]: normalizeLevelType(e.target.value) }));
+                    }}
+                  >
+                    {isCustomLevelType && (
+                      <option value={levelTypeVal}>{levelTypeVal || '(empty)'}</option>
+                    )}
+                    {LEVEL_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : isBool ? (
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
                     <input
                       type="checkbox"

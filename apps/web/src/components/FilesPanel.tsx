@@ -1,8 +1,52 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { FileEntry } from '@talos/sdk';
+import { TalosApiError, type FileEntry } from '@talos/sdk';
 import { useTalos } from '../context/TalosContext';
 import { useToast } from '../context/ToastContext';
-import { ConfirmDialog, PromptDialog } from './DialogModal';
+import { ConfirmDialog, ModalShell, PromptDialog } from './DialogModal';
+
+const MAX_EDITABLE_BYTES = 1024 * 1024; // 1 MB
+
+function formatBytes(bytes?: number): string {
+  if (bytes == null || !Number.isFinite(bytes)) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function isUnsupportedOrLargeError(err: unknown): string | null {
+  if (err instanceof TalosApiError) {
+    if (err.status === 413) {
+      return 'This file is too large to edit in the browser. Download it to inspect or edit locally.';
+    }
+    if (err.status === 415) {
+      return 'This file format is not supported by the text editor. Download it to open locally.';
+    }
+    const msg = err.message || '';
+    if (/too large|exceeds|max.*size|size limit/i.test(msg)) {
+      return 'This file is too large to edit in the browser. Download it to inspect or edit locally.';
+    }
+    if (/binary|unsupported|non-?text|utf-?8|null byte|cannot.*edit/i.test(msg)) {
+      return 'This file appears to be binary or unsupported for text editing. Download it to open locally.';
+    }
+  } else if (err instanceof Error) {
+    const msg = err.message || '';
+    if (/too large|exceeds|max.*size|size limit/i.test(msg)) {
+      return 'This file is too large to edit in the browser. Download it to inspect or edit locally.';
+    }
+    if (/binary|unsupported|non-?text|utf-?8|null byte|cannot.*edit/i.test(msg)) {
+      return 'This file appears to be binary or unsupported for text editing. Download it to open locally.';
+    }
+  }
+  return null;
+}
+
+type ModalMode =
+  | { kind: 'loading'; entry: FileEntry }
+  | { kind: 'edit'; entry: FileEntry }
+  | { kind: 'download'; entry: FileEntry; reason: string };
 
 function FolderIcon() {
   return (
@@ -22,18 +66,22 @@ function FileIcon() {
 }
 
 export function FilesPanel({ serverId, serverState }: { serverId: string; serverState?: string }) {
-  const { client } = useTalos();
+  const { client, token } = useTalos();
   const { toast } = useToast();
   const [dir, setDir] = useState('');
   const [entries, setEntries] = useState<FileEntry[]>([]);
-  const [editingPath, setEditingPath] = useState<string | null>(null);
+  const [fileModal, setFileModal] = useState<ModalMode | null>(null);
   const [content, setContent] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const prevStateRef = useRef<string | undefined>(serverState);
+  const loadSeqRef = useRef(0);
+
+  const editingPath = fileModal?.kind === 'edit' ? fileModal.entry.path : null;
 
   const loadDir = async (targetDir: string) => {
     try {
@@ -50,7 +98,9 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
   };
 
   useEffect(() => {
-    setEditingPath(null);
+    loadSeqRef.current += 1;
+    setFileModal(null);
+    setContent('');
     setDirty(false);
     void loadDir('');
   }, [serverId, client]);
@@ -74,14 +124,98 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
     action();
   };
 
-  const openFile = async (filePath: string) => {
-    try {
-      const res = await client.readFile(serverId, filePath);
-      setEditingPath(res.path || filePath);
-      setContent(res.content ?? '');
+  const closeFileModal = () => {
+    if (pendingAction || saving) return;
+    guardDirty(() => {
+      loadSeqRef.current += 1;
+      setFileModal(null);
+      setContent('');
       setDirty(false);
+    });
+  };
+
+  const openFile = async (entry: FileEntry) => {
+    const seq = ++loadSeqRef.current;
+
+    if ((entry.sizeBytes ?? 0) > MAX_EDITABLE_BYTES) {
+      setContent('');
+      setDirty(false);
+      setFileModal({
+        kind: 'download',
+        entry,
+        reason: `This file exceeds the ${formatBytes(MAX_EDITABLE_BYTES)} in-browser editing limit. Download it to inspect or edit locally.`,
+      });
+      return;
+    }
+
+    setContent('');
+    setDirty(false);
+    setFileModal({ kind: 'loading', entry });
+
+    try {
+      const res = await client.readFile(serverId, entry.path);
+      if (seq !== loadSeqRef.current) return;
+      const text = res.content ?? '';
+      if (text.includes('\0')) {
+        setFileModal({
+          kind: 'download',
+          entry: { ...entry, path: res.path || entry.path },
+          reason: 'This file contains binary data and cannot be edited as text in the browser. Download it to open locally.',
+        });
+        return;
+      }
+      setContent(text);
+      setDirty(false);
+      setFileModal({
+        kind: 'edit',
+        entry: { ...entry, path: res.path || entry.path },
+      });
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+      const reason = isUnsupportedOrLargeError(err);
+      if (reason) {
+        setFileModal({ kind: 'download', entry, reason });
+        return;
+      }
+      setFileModal(null);
       toast(`Failed to open file: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
+
+  const downloadFile = async (entry: FileEntry) => {
+    const url = client.getFileDownloadUrl(serverId, entry.path);
+    setDownloading(true);
+    try {
+      if (token) {
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const blob = await res.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = entry.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      } else {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = entry.name;
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      toast(`Downloading ${entry.name}`, 'success');
+    } catch (err) {
+      toast(`Download failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -106,8 +240,9 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
     try {
       await client.deleteFile(serverId, target.path);
       toast(`Deleted ${target.name}`, 'success');
-      if (editingPath === target.path) {
-        setEditingPath(null);
+      if (fileModal?.entry.path === target.path) {
+        setFileModal(null);
+        setContent('');
         setDirty(false);
       }
       setDeleteTarget(null);
@@ -124,15 +259,63 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
       setNewFileOpen(false);
       toast(`Created ${rel}`, 'success');
       await loadDir(dir);
-      setEditingPath(rel);
+      const entry: FileEntry = { name, path: rel, isDirectory: false, sizeBytes: 0 };
       setContent('');
       setDirty(false);
+      setFileModal({ kind: 'edit', entry });
     } catch (err) {
       toast(`Create file failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     }
   };
 
   const segments = dir.split('/').filter(Boolean);
+
+  const modalFooter = (() => {
+    if (!fileModal) return undefined;
+    if (fileModal.kind === 'edit') {
+      return (
+        <>
+          {dirty && <span className="badge badge-starting" style={{ marginRight: 'auto' }}>unsaved</span>}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void downloadFile(fileModal.entry)}
+            disabled={saving || downloading}
+          >
+            {downloading ? 'Downloading…' : 'Download'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={closeFileModal} disabled={saving}>
+            Close
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void saveFile()} disabled={saving}>
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </>
+      );
+    }
+    if (fileModal.kind === 'download') {
+      return (
+        <>
+          <button type="button" className="btn btn-sm" onClick={closeFileModal} disabled={downloading}>
+            Close
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void downloadFile(fileModal.entry)}
+            disabled={downloading}
+          >
+            {downloading ? 'Downloading…' : 'Download'}
+          </button>
+        </>
+      );
+    }
+    return (
+      <button type="button" className="btn btn-sm" onClick={closeFileModal}>
+        Cancel
+      </button>
+    );
+  })();
 
   return (
     <div>
@@ -170,40 +353,6 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
         </div>
       </div>
 
-      {editingPath && (
-        <div className="card" style={{ marginBottom: 16, display: 'grid', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span className="mono" style={{ fontSize: 12, color: 'var(--accent-soft)' }}>{editingPath}</span>
-              {dirty && <span className="badge badge-starting">unsaved</span>}
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => void saveFile()} disabled={saving}>
-                {saving ? 'Saving…' : 'Save'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => guardDirty(() => { setEditingPath(null); setDirty(false); })}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-          <textarea
-            className="textarea"
-            value={content}
-            onChange={(e) => {
-              setContent(e.target.value);
-              setDirty(true);
-            }}
-            rows={16}
-            spellCheck={false}
-            style={{ lineHeight: 1.55, resize: 'vertical', whiteSpace: 'pre' }}
-          />
-        </div>
-      )}
-
       {entries.length === 0 ? (
         <div className="empty-state">Empty directory.</div>
       ) : (
@@ -220,7 +369,7 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
             {entries.map((f) => {
               const openEntry = () => {
                 if (f.isDirectory) void loadDir(f.path);
-                else guardDirty(() => void openFile(f.path));
+                else guardDirty(() => void openFile(f));
               };
               return (
                 <tr key={f.path} className="table-row-clickable" onClick={openEntry}>
@@ -242,7 +391,7 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
                     {f.isDirectory ? 'dir' : 'file'}
                   </td>
                   <td className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {f.isDirectory || f.size == null ? '—' : `${(f.size / 1024).toFixed(1)} KB`}
+                    {f.isDirectory ? '—' : formatBytes(f.sizeBytes)}
                   </td>
                   <td style={{ textAlign: 'right' }}>
                     <button
@@ -262,6 +411,76 @@ export function FilesPanel({ serverId, serverState }: { serverId: string; server
           </tbody>
         </table>
       )}
+
+      <ModalShell
+        open={Boolean(fileModal)}
+        title={fileModal?.entry.name ?? ''}
+        subtitle={
+          fileModal
+            ? `${fileModal.entry.path}${fileModal.entry.sizeBytes != null ? ` · ${formatBytes(fileModal.entry.sizeBytes)}` : ''}`
+            : undefined
+        }
+        size="lg"
+        busy={saving || downloading}
+        onClose={closeFileModal}
+        footer={modalFooter}
+      >
+        {fileModal?.kind === 'loading' && (
+          <div className="empty-state" style={{ padding: '48px 16px' }}>
+            Loading file…
+          </div>
+        )}
+
+        {fileModal?.kind === 'edit' && (
+          <textarea
+            className="textarea mono"
+            value={content}
+            onChange={(e) => {
+              setContent(e.target.value);
+              setDirty(true);
+            }}
+            rows={22}
+            spellCheck={false}
+            style={{
+              width: '100%',
+              minHeight: 380,
+              lineHeight: 1.55,
+              resize: 'vertical',
+              whiteSpace: 'pre',
+              fontSize: 12,
+            }}
+          />
+        )}
+
+        {fileModal?.kind === 'download' && (
+          <div style={{ display: 'grid', gap: 12, padding: '8px 0' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '12px 14px',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-surface)',
+              }}
+            >
+              <FileIcon />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="mono" style={{ fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {fileModal.entry.name}
+                </div>
+                <div className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                  {formatBytes(fileModal.entry.sizeBytes)}
+                </div>
+              </div>
+            </div>
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              {fileModal.reason}
+            </p>
+          </div>
+        )}
+      </ModalShell>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

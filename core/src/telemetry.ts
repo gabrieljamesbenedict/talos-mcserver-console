@@ -1,7 +1,28 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProcessManager, ServerRow } from './processManager.js';
+import { readServerProperties } from './properties.js';
 import { getCachedDiskMb, getProcessStats } from './systemStats.js';
 import type { Role, WsHub } from './wsHub.js';
+
+const MAX_PLAYERS_CACHE_MS = 10_000;
+const maxPlayersCache = new Map<string, { value: number; fetchedAt: number }>();
+
+function getCachedMaxPlayers(serverDir: string): number {
+  const cached = maxPlayersCache.get(serverDir);
+  if (cached && Date.now() - cached.fetchedAt < MAX_PLAYERS_CACHE_MS) {
+    return cached.value;
+  }
+  let value = 20;
+  try {
+    const raw = readServerProperties(serverDir)['max-players'];
+    const parsed = typeof raw === 'number' ? raw : Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) value = Math.floor(parsed);
+  } catch {
+    // Fallback to default 20 if server.properties is unreadable
+  }
+  maxPlayersCache.set(serverDir, { value, fetchedAt: Date.now() });
+  return value;
+}
 
 export function startTelemetrySampler(
   db: DatabaseSync,
@@ -24,6 +45,7 @@ export function startTelemetrySampler(
           const procStats = pid ? await getProcessStats(pid) : { ramUsedMb: null, cpuPercent: null };
           const diskMb = await getCachedDiskMb(row.directory);
           const playersOnline = pm.getPlayersOnline(row.id).length;
+          const playersMax = getCachedMaxPlayers(row.directory);
           const uptimeSec = pm.getUptimeSec(row.id);
 
           const payload = {
@@ -33,7 +55,7 @@ export function startTelemetrySampler(
             diskMb,
             uptimeSec,
             playersOnline,
-            playersMax: 20,
+            playersMax,
             tps: null as number | null,
           };
 

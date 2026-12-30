@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import Fastify from 'fastify';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   ensureDataDirectories,
@@ -29,10 +31,11 @@ import {
   deleteJailedPath,
   listJailedDirectory,
   readJailedTextFile,
+  resolveJailedPath,
   writeJailedTextFile,
 } from './fileJail.js';
 import { WsHub, type Role } from './wsHub.js';
-import { installServerLoader, isSupportedLoader, SUPPORTED_LOADERS } from './loaders.js';
+import { installServerLoader, isSupportedLoader, listLoaderVersions, SUPPORTED_LOADERS } from './loaders.js';
 import { createBackup, deleteBackup, restoreBackup, type BackupRow } from './backups.js';
 import {
   deleteInstalledMod,
@@ -180,6 +183,7 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
   app.patch('/api/v1/system/config', async (req) => {
     const body = (req.body ?? {}) as Partial<CoreConfig>;
     const prevPort = ctx.config.lanPort;
+    const prevLanEnabled = ctx.config.lanEnabled;
     if (typeof body.lanEnabled === 'boolean') ctx.config.lanEnabled = body.lanEnabled;
     if (typeof body.lanPort === 'number' && body.lanPort > 0 && body.lanPort < 65536) {
       ctx.config.lanPort = body.lanPort;
@@ -189,8 +193,111 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     saveConfig(ctx.dataDir, ctx.config);
     return {
       ...ctx.config,
-      restartRequired: ctx.config.lanPort !== prevPort,
+      restartRequired: ctx.config.lanPort !== prevPort || ctx.config.lanEnabled !== prevLanEnabled,
     };
+  });
+
+  app.get('/api/v1/loaders/:loader/versions', async (req, reply) => {
+    const { loader } = req.params as { loader: string };
+    if (!isSupportedLoader(loader)) {
+      return sendError(reply, 400, 'INVALID_LOADER', `Unsupported loader: ${loader}`);
+    }
+    const { includeSnapshots } = (req.query ?? {}) as { includeSnapshots?: string };
+    try {
+      return await listLoaderVersions(loader, { includeSnapshots: includeSnapshots === 'true' || includeSnapshots === '1' });
+    } catch (err) {
+      return sendError(reply, 502, 'UPSTREAM_ERROR', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.get('/api/v1/system/directories', async (req, reply) => {
+    const { path: requestedPath } = (req.query ?? {}) as { path?: string };
+    const raw = (requestedPath ?? '').trim();
+
+    if (!raw && process.platform === 'win32') {
+      const drives: Array<{ name: string; path: string }> = [];
+      for (let code = 65; code <= 90; code++) {
+        const drive = `${String.fromCharCode(code)}:\\`;
+        if (fs.existsSync(drive)) {
+          drives.push({ name: drive.slice(0, 2), path: drive });
+        }
+      }
+      return { currentPath: '', parentPath: null, directories: drives };
+    }
+
+    const target = raw ? path.resolve(raw) : os.homedir();
+    if (!fs.existsSync(target)) {
+      return sendError(reply, 404, 'NOT_FOUND', `Directory not found: ${target}`);
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(target);
+    } catch (err) {
+      return sendError(reply, 403, 'ACCESS_DENIED', err instanceof Error ? err.message : String(err));
+    }
+    if (!stat.isDirectory()) {
+      return sendError(reply, 400, 'NOT_A_DIRECTORY', `Not a directory: ${target}`);
+    }
+
+    const directories: Array<{ name: string; path: string }> = [];
+    try {
+      const items = fs.readdirSync(target, { withFileTypes: true });
+      for (const item of items) {
+        if (!item.isDirectory()) continue;
+        directories.push({ name: item.name, path: path.join(target, item.name) });
+      }
+      directories.sort((a, b) => a.name.localeCompare(b.name));
+    } catch (err) {
+      return sendError(reply, 403, 'ACCESS_DENIED', err instanceof Error ? err.message : String(err));
+    }
+
+    const parsed = path.parse(target);
+    const parentPath = target === parsed.root
+      ? (process.platform === 'win32' ? '' : null)
+      : path.dirname(target);
+
+    return { currentPath: target, parentPath, directories };
+  });
+
+  app.post('/api/v1/system/open-folder', async (req, reply) => {
+    const ip = req.ip ?? '';
+    const isLoopback =
+      options.isLocal ||
+      ip === '127.0.0.1' ||
+      ip === '::1' ||
+      ip === '::ffff:127.0.0.1';
+    if (!isLoopback) {
+      return sendError(reply, 403, 'FORBIDDEN', 'Open Folder is only available from localhost');
+    }
+
+    const body = (req.body ?? {}) as { path?: string };
+    const requested = (body.path ?? '').trim();
+    if (!requested) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'path is required');
+    }
+
+    const resolvedTarget = path.resolve(requested);
+    const allowedRoots = [path.resolve(ctx.dataDir), path.resolve(ctx.serversDir)];
+    const serverRows = ctx.db.prepare('SELECT directory FROM servers').all() as Array<{ directory: string }>;
+    for (const r of serverRows) {
+      allowedRoots.push(path.resolve(r.directory));
+    }
+    const isAllowed = allowedRoots.some((root) => resolvedTarget === root || resolvedTarget.startsWith(root + path.sep));
+    if (!isAllowed) {
+      return sendError(reply, 403, 'FORBIDDEN', 'Path is outside allowed Talos directories');
+    }
+    if (!fs.existsSync(resolvedTarget)) {
+      return sendError(reply, 404, 'NOT_FOUND', `Directory not found: ${resolvedTarget}`);
+    }
+
+    if (process.platform === 'win32') {
+      execFile('explorer.exe', [resolvedTarget]);
+    } else if (process.platform === 'darwin') {
+      execFile('open', [resolvedTarget]);
+    } else {
+      execFile('xdg-open', [resolvedTarget]);
+    }
+    return { ok: true, path: resolvedTarget };
   });
 
   app.get('/api/v1/webhooks', async () => {
@@ -526,6 +633,30 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     return { path: result.path, content: result.content, encoding: result.encoding };
   });
 
+  app.get('/api/v1/servers/:id/file/download', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { path: relPath } = (req.query ?? {}) as { path?: string };
+    if (!relPath) return sendError(reply, 400, 'INVALID_INPUT', 'path query param is required');
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const resolved = resolveJailedPath(row.directory, relPath);
+    if (!resolved) return sendError(reply, 403, 'PATH_TRAVERSAL_DENIED', 'Path escapes server directory');
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      return sendError(reply, 404, 'NOT_FOUND', 'File not found');
+    }
+    const filename = path.basename(resolved).replace(/"/g, '_');
+    reply.header('Content-Type', 'application/octet-stream');
+    reply.header('Content-Disposition', `attachment; filename="${filename}"`);
+    return reply.send(fs.createReadStream(resolved));
+  });
+
+  app.get('/api/v1/servers/:id/activity', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    return { events: ctx.pm.getActivity(id, 100) };
+  });
+
   app.put('/api/v1/servers/:id/file', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { path?: string; content?: string };
@@ -691,27 +822,60 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     const { id } = req.params as { id: string };
     const row = ctx.pm.getServer(id);
     if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
-    const body = (req.body ?? {}) as { cron?: string; action?: ScheduleAction; payload?: string; enabled?: boolean };
-    if (!body.cron || !body.action || !['start', 'stop', 'restart', 'backup', 'command'].includes(body.action)) {
-      return sendError(reply, 400, 'INVALID_INPUT', 'cron and valid action (start|stop|restart|backup|command) are required');
+    const body = (req.body ?? {}) as { cron?: string; action?: ScheduleAction; payload?: string | null; enabled?: boolean };
+    const validActions = ['start', 'stop', 'restart', 'backup', 'command', 'sequence'];
+    if (!body.cron || !body.action || !validActions.includes(body.action)) {
+      return sendError(reply, 400, 'INVALID_INPUT', `cron and valid action (${validActions.join('|')}) are required`);
+    }
+    if (body.action === 'sequence') {
+      try {
+        const parsed = JSON.parse(body.payload ?? '[]');
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          return sendError(reply, 400, 'INVALID_INPUT', 'sequence payload must be a non-empty JSON array of steps');
+        }
+      } catch {
+        return sendError(reply, 400, 'INVALID_INPUT', 'sequence payload must be valid JSON');
+      }
     }
     const schedId = `sch_${crypto.randomBytes(6).toString('hex')}`;
     const now = new Date().toISOString();
     ctx.db
       .prepare(
-        `INSERT INTO schedules (id, server_id, cron, action, payload, enabled, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO schedules (id, server_id, cron, action, payload, enabled, last_run_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
       )
       .run(schedId, id, body.cron.trim(), body.action, body.payload ?? null, body.enabled === false ? 0 : 1, now);
     return reply.code(201).send({
       id: schedId,
-      serverId: id,
+      server_id: id,
       cron: body.cron.trim(),
       action: body.action,
       payload: body.payload ?? null,
-      enabled: body.enabled !== false,
-      createdAt: now,
+      enabled: body.enabled === false ? 0 : 1,
+      last_run_at: null,
+      created_at: now,
     });
+  });
+
+  app.patch('/api/v1/servers/:id/schedules/:scheduleId', async (req, reply) => {
+    const { id, scheduleId } = req.params as { id: string; scheduleId: string };
+    const existing = ctx.db
+      .prepare('SELECT * FROM schedules WHERE id = ? AND server_id = ?')
+      .get(scheduleId, id) as Record<string, unknown> | undefined;
+    if (!existing) return sendError(reply, 404, 'SCHEDULE_NOT_FOUND', 'Schedule not found');
+    const body = (req.body ?? {}) as { cron?: string; action?: ScheduleAction; payload?: string | null; enabled?: boolean };
+    const nextCron = typeof body.cron === 'string' && body.cron.trim() ? body.cron.trim() : String(existing.cron);
+    const nextAction = body.action && ['start', 'stop', 'restart', 'backup', 'command', 'sequence'].includes(body.action)
+      ? body.action
+      : (existing.action as ScheduleAction);
+    const nextPayload = body.payload !== undefined ? body.payload : (existing.payload as string | null);
+    const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : Number(existing.enabled);
+
+    ctx.db
+      .prepare('UPDATE schedules SET cron = ?, action = ?, payload = ?, enabled = ? WHERE id = ? AND server_id = ?')
+      .run(nextCron, nextAction, nextPayload, nextEnabled, scheduleId, id);
+
+    return ctx.db.prepare('SELECT * FROM schedules WHERE id = ? AND server_id = ?').get(scheduleId, id);
   });
 
   app.delete('/api/v1/servers/:id/schedules/:scheduleId', async (req, reply) => {
@@ -846,6 +1010,9 @@ async function main() {
     },
     emitPlayer: (serverId, action, player, playersOnline) => {
       wsHub.broadcast(serverId, 'players', 'player.event', { action, player, uuid: null, playersOnline });
+    },
+    emitActivity: (serverId, event) => {
+      wsHub.broadcast(serverId, 'players', 'activity.event', event);
     },
     emitCrash: (serverId, exitCode, autoRestarting, attempt, diagnosis) => {
       wsHub.broadcast(serverId, 'alerts', 'crash.detected', { exitCode, autoRestarting, attempt, diagnosis });

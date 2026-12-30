@@ -161,8 +161,16 @@ export class TalosWsClient implements TalosWsLike {
       this.reconnectTimer = null;
     }
     if (this.ws) {
-      this.ws.close();
+      const socket = this.ws;
       this.ws = null;
+      if (socket.readyState === WebSocket.CONNECTING) {
+        socket.onopen = () => socket.close();
+        socket.onmessage = null;
+        socket.onerror = null;
+        socket.onclose = null;
+      } else if (socket.readyState === WebSocket.OPEN) {
+        socket.close();
+      }
     }
   }
 }

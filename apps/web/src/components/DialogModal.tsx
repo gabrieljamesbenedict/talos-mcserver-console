@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -157,6 +157,96 @@ export function PromptDialog({
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+export interface ModalShellProps {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  size?: 'md' | 'lg';
+  busy?: boolean;
+  onClose: () => void;
+  footer?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+export function ModalShell({
+  open,
+  title,
+  subtitle,
+  size = 'md',
+  busy = false,
+  onClose,
+  footer,
+  children,
+}: ModalShellProps) {
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, busy, onClose]);
+
+  if (!open) return null;
+
+  const sizeClass = size === 'lg' ? 'modal-dialog-lg' : 'modal-dialog-md';
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className={`modal-dialog ${sizeClass}`}>
+        <div className="modal-header">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3
+              id={titleId}
+              className="modal-title"
+              style={{ margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            >
+              {title}
+            </h3>
+            {subtitle && (
+              <div
+                className="mono"
+                style={{
+                  fontSize: 11,
+                  color: 'var(--text-muted)',
+                  marginTop: 2,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {subtitle}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label="Close"
+            onClick={onClose}
+            disabled={busy}
+            style={{ fontSize: 16, lineHeight: 1, padding: '2px 7px', flexShrink: 0 }}
+          >
+            ×
+          </button>
+        </div>
+        <div className="modal-scroll-body">{children}</div>
+        {footer != null && <div className="modal-footer">{footer}</div>}
+      </div>
     </div>
   );
 }
