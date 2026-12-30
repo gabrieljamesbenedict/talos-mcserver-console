@@ -101,6 +101,23 @@ const MIGRATIONS: Array<{ id: number; name: string; sql: string }> = [
       );
     `,
   },
+  {
+    id: 3,
+    name: 'schedules_align_schema',
+    sql: `
+      DROP TABLE IF EXISTS schedules;
+      CREATE TABLE schedules (
+        id TEXT PRIMARY KEY,
+        server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        cron TEXT NOT NULL,
+        action TEXT NOT NULL,
+        payload TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_run_at TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function initDatabase(dataDir: string): DatabaseSync {
