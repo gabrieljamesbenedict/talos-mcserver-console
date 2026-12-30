@@ -202,6 +202,22 @@ function DashboardPage() {
   const { servers, loading, error: loadError, refreshServers } = useServers();
   const { toast } = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'rows' | 'cards'>(() => {
+    try {
+      return localStorage.getItem('talos.serversView') === 'cards' ? 'cards' : 'rows';
+    } catch {
+      return 'rows';
+    }
+  });
+
+  const switchView = (mode: 'rows' | 'cards') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('talos.serversView', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const handlePower = async (id: string, name: string, action: 'start' | 'stop' | 'restart') => {
     setBusyId(id);
@@ -227,7 +243,29 @@ function DashboardPage() {
               : `${servers.length} server${servers.length === 1 ? '' : 's'} configured`}
           </p>
         </div>
-        <Link className="btn btn-primary" to="/servers/new">+ New Server</Link>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {servers.length > 0 && (
+            <div className="segmented" role="group" aria-label="View mode">
+              <button
+                type="button"
+                className={viewMode === 'rows' ? 'active' : ''}
+                aria-pressed={viewMode === 'rows'}
+                onClick={() => switchView('rows')}
+              >
+                Rows
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'cards' ? 'active' : ''}
+                aria-pressed={viewMode === 'cards'}
+                onClick={() => switchView('cards')}
+              >
+                Cards
+              </button>
+            </div>
+          )}
+          <Link className="btn btn-primary" to="/servers/new">+ New Server</Link>
+        </div>
       </div>
 
       {loadError && (
@@ -242,6 +280,52 @@ function DashboardPage() {
         <div className="empty-state">
           <div style={{ marginBottom: 12 }}>No servers yet. Create or import one to get started.</div>
           <Link className="btn btn-primary" to="/servers/new">+ Create Server</Link>
+        </div>
+      ) : viewMode === 'cards' ? (
+        <div className="grid-cards">
+          {servers.map((s) => {
+            const transitional = ['downloading', 'starting', 'stopping', 'restarting'].includes(s.state);
+            const isBusy = busyId === s.id;
+            return (
+              <div key={s.id} className="card" style={{ display: 'grid', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <Link
+                    to={`/servers/${s.id}/dashboard`}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}
+                  >
+                    <span className="status-dot" style={{ background: stateDotColor(s.state) }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
+                  </Link>
+                  <StatusBadge state={s.state} />
+                </div>
+                <div className="mono tabular" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  {s.loader.toUpperCase()} {s.mcVersion} &nbsp;|&nbsp; :{s.port}
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <Link className="btn btn-sm btn-ghost" to={`/servers/${s.id}/console`}>Console</Link>
+                  {s.state === 'running' ? (
+                    <>
+                      <button type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void handlePower(s.id, s.name, 'restart')}>
+                        Restart
+                      </button>
+                      <button type="button" className="btn btn-sm btn-danger" disabled={isBusy} onClick={() => void handlePower(s.id, s.name, 'stop')}>
+                        Stop
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-success"
+                      disabled={transitional || isBusy}
+                      onClick={() => void handlePower(s.id, s.name, 'start')}
+                    >
+                      Start
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <table className="table">
