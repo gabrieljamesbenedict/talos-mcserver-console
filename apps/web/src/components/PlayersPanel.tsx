@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import type { PlayerLists } from '@talos/sdk';
+import type { PlayerEventPayload, PlayerLists, ServerStatePayload } from '@talos/sdk';
 import { useTalos } from '../context/TalosContext';
 import { useToast } from '../context/ToastContext';
 
 type ListTab = 'online' | 'whitelist' | 'ops' | 'banned-players' | 'banned-ips';
 
 export function PlayersPanel({ serverId }: { serverId: string }) {
-  const { client } = useTalos();
+  const { client, wsClient } = useTalos();
   const { toast } = useToast();
   const [lists, setLists] = useState<PlayerLists>({});
   const [activeTab, setActiveTab] = useState<ListTab>('whitelist');
@@ -27,8 +27,38 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
   };
 
   useEffect(() => {
+    setLoading(true);
+    setLists({});
     void load();
   }, [serverId, client]);
+
+  useEffect(() => {
+    if (!serverId || !wsClient) return;
+    wsClient.connect();
+    wsClient.subscribe(serverId, ['players', 'state']);
+    const off = wsClient.onMessage((msg) => {
+      if (msg.serverId !== serverId) return;
+      if (msg.type === 'player.event') {
+        const payload = msg.payload as PlayerEventPayload | undefined;
+        if (!payload?.player) return;
+        setLists((prev) => {
+          const online = new Set(prev.online ?? []);
+          if (payload.action === 'join') online.add(payload.player);
+          else if (payload.action === 'leave') online.delete(payload.player);
+          return { ...prev, online: [...online] };
+        });
+      } else if (msg.type === 'server.state') {
+        const payload = msg.payload as ServerStatePayload | undefined;
+        if (payload?.state === 'stopped' || payload?.state === 'crashed') {
+          setLists((prev) => ({ ...prev, online: [] }));
+        }
+      }
+    });
+    return () => {
+      off();
+      wsClient.unsubscribe(serverId, ['players', 'state']);
+    };
+  }, [serverId, wsClient]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();

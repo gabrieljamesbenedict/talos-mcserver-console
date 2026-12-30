@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTalos } from '../context/TalosContext';
 import { useToast } from '../context/ToastContext';
 
-export function PropertiesPanel({ serverId }: { serverId: string }) {
+export function PropertiesPanel({ serverId, serverState }: { serverId: string; serverState?: string }) {
   const { client } = useTalos();
   const { toast } = useToast();
   const [props, setProps] = useState<Record<string, string | number | boolean>>({});
@@ -11,11 +11,14 @@ export function PropertiesPanel({ serverId }: { serverId: string }) {
   const [newVal, setNewVal] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const dirtyRef = useRef(false);
+  const prevStateRef = useRef<string | undefined>(serverState);
 
   const load = async () => {
     try {
       const res = await client.getProperties(serverId);
       setProps(res.properties ?? {});
+      dirtyRef.current = false;
     } catch (err) {
       toast(`Failed to load server.properties: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
@@ -24,13 +27,23 @@ export function PropertiesPanel({ serverId }: { serverId: string }) {
   };
 
   useEffect(() => {
+    setLoading(true);
     void load();
   }, [serverId, client]);
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = serverState;
+    if (prev === 'starting' && serverState === 'running' && !dirtyRef.current) {
+      void load();
+    }
+  }, [serverState]);
 
   const handleSave = async () => {
     setSaving(true);
     try {
       await client.updateProperties(serverId, props);
+      dirtyRef.current = false;
       toast('Saved server.properties', 'success');
     } catch (err) {
       toast(`Failed to save server.properties: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -43,6 +56,7 @@ export function PropertiesPanel({ serverId }: { serverId: string }) {
     e.preventDefault();
     const k = newKey.trim();
     if (!k) return;
+    dirtyRef.current = true;
     setProps((prev) => ({ ...prev, [k]: newVal }));
     setNewKey('');
     setNewVal('');
@@ -93,7 +107,10 @@ export function PropertiesPanel({ serverId }: { serverId: string }) {
                     <input
                       type="checkbox"
                       checked={boolVal}
-                      onChange={(e) => setProps((prev) => ({ ...prev, [k]: e.target.checked }))}
+                      onChange={(e) => {
+                        dirtyRef.current = true;
+                        setProps((prev) => ({ ...prev, [k]: e.target.checked }));
+                      }}
                     />
                     <span>{boolVal ? 'true' : 'false'}</span>
                   </label>
@@ -101,7 +118,10 @@ export function PropertiesPanel({ serverId }: { serverId: string }) {
                   <input
                     className="input"
                     value={String(val ?? '')}
-                    onChange={(e) => setProps((prev) => ({ ...prev, [k]: e.target.value }))}
+                    onChange={(e) => {
+                      dirtyRef.current = true;
+                      setProps((prev) => ({ ...prev, [k]: e.target.value }));
+                    }}
                   />
                 )}
               </div>

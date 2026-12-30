@@ -4,6 +4,7 @@ import { BrowserRouter, HashRouter } from 'react-router-dom';
 import '@talos/ui/styles/tokens.css';
 import '@talos/ui/styles/base.css';
 import { TalosProvider } from './context/TalosContext';
+import { ServersProvider } from './context/ServersContext';
 import { ToastProvider } from './context/ToastContext';
 import { App } from './App';
 
@@ -15,7 +16,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <Router>
       <ToastProvider>
         <TalosProvider>
-          <App />
+          <ServersProvider>
+            <App />
+          </ServersProvider>
         </TalosProvider>
       </ToastProvider>
     </Router>

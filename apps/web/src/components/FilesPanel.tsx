@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { FileEntry } from '@talos/sdk';
 import { useTalos } from '../context/TalosContext';
 import { useToast } from '../context/ToastContext';
 
-export function FilesPanel({ serverId }: { serverId: string }) {
+export function FilesPanel({ serverId, serverState }: { serverId: string; serverState?: string }) {
   const { client } = useTalos();
   const { toast } = useToast();
   const [dir, setDir] = useState('');
@@ -11,6 +11,7 @@ export function FilesPanel({ serverId }: { serverId: string }) {
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [content, setContent] = useState('');
   const [saving, setSaving] = useState(false);
+  const prevStateRef = useRef<string | undefined>(serverState);
 
   const loadDir = async (targetDir: string) => {
     try {
@@ -30,6 +31,17 @@ export function FilesPanel({ serverId }: { serverId: string }) {
     setEditingPath(null);
     void loadDir('');
   }, [serverId, client]);
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = serverState;
+    if (
+      (prev === 'downloading' && serverState === 'stopped') ||
+      (prev === 'starting' && serverState === 'running')
+    ) {
+      void loadDir(dir);
+    }
+  }, [serverState]);
 
   const openFile = async (filePath: string) => {
     try {

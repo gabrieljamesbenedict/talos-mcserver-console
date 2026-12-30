@@ -1,23 +1,45 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type {
   BackupRecord,
+  ConsoleHistoryPayload,
   CoreConfig,
   DeviceRecord,
-  FileEntry,
   InstalledModEntry,
   ModrinthSearchHit,
   ScheduleAction,
   ScheduleRecord,
   ServerDetail,
-  ServerSummary,
+  ServerInstallPayload,
+  ServerStatePayload,
   SupportedLoader,
+  TelemetryPayload,
 } from '@talos/sdk';
 import { useTalos } from './context/TalosContext';
+import { useServers } from './context/ServersContext';
 import { useToast } from './context/ToastContext';
 import { PlayersPanel } from './components/PlayersPanel';
 import { FilesPanel } from './components/FilesPanel';
 import { PropertiesPanel } from './components/PropertiesPanel';
+
+function formatUptime(sec: number | null | undefined): string {
+  if (sec == null || sec < 0) return '—';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function toLineText(entry: unknown): string {
+  if (typeof entry === 'string') return entry;
+  if (entry && typeof entry === 'object') {
+    const obj = entry as { text?: string; line?: string; message?: string };
+    return String(obj.text ?? obj.line ?? obj.message ?? JSON.stringify(entry));
+  }
+  return String(entry ?? '');
+}
 
 function StatusBadge({ state }: { state: string }) {
   const cls =
@@ -155,34 +177,20 @@ function PairPage() {
 
 function DashboardPage() {
   const { client } = useTalos();
+  const { servers, error: loadError, refreshServers } = useServers();
   const { toast } = useToast();
-  const [servers, setServers] = useState<ServerSummary[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = async () => {
-    try {
-      const res = await client.listServers();
-      setServers(res.servers);
-      setError(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
-      toast(`Failed to load servers: ${msg}`, 'error');
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, [client]);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const error = actionError ?? loadError;
 
   const handlePower = async (id: string, name: string, action: 'start' | 'stop' | 'restart') => {
+    setActionError(null);
     try {
       await client.power(id, action);
       toast(`Sent ${action} to ${name}`, 'success');
-      void load();
+      void refreshServers();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
+      setActionError(msg);
       toast(`Failed to ${action} ${name}: ${msg}`, 'error');
     }
   };
@@ -198,30 +206,33 @@ function DashboardPage() {
         <div className="card" style={{ color: 'var(--text-muted)' }}>No servers yet. Create or import one to get started.</div>
       ) : (
         <div className="grid-cards">
-          {servers.map((s) => (
-            <div key={s.id} className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <Link to={`/servers/${s.id}`} style={{ fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--text-primary)' }}>
-                  {s.name}
-                </Link>
-                <StatusBadge state={s.state} />
+          {servers.map((s) => {
+            const busy = ['downloading', 'starting', 'stopping', 'restarting'].includes(s.state);
+            return (
+              <div key={s.id} className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <Link to={`/servers/${s.id}`} style={{ fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--text-primary)' }}>
+                    {s.name}
+                  </Link>
+                  <StatusBadge state={s.state} />
+                </div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
+                  {s.loader.toUpperCase()} {s.mcVersion} · :{s.port}
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <Link className="btn" to={`/servers/${s.id}/console`}>Console</Link>
+                  {s.state === 'running' ? (
+                    <>
+                      <button className="btn" onClick={() => void handlePower(s.id, s.name, 'restart')}>Restart</button>
+                      <button className="btn btn-danger" onClick={() => void handlePower(s.id, s.name, 'stop')}>Stop</button>
+                    </>
+                  ) : (
+                    <button className="btn btn-success" disabled={busy} onClick={() => void handlePower(s.id, s.name, 'start')}>Start</button>
+                  )}
+                </div>
               </div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>
-                {s.loader.toUpperCase()} {s.mcVersion} · :{s.port}
-              </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <Link className="btn" to={`/servers/${s.id}`}>Console</Link>
-                {s.state === 'running' ? (
-                  <>
-                    <button className="btn" onClick={() => void handlePower(s.id, s.name, 'restart')}>Restart</button>
-                    <button className="btn btn-danger" onClick={() => void handlePower(s.id, s.name, 'stop')}>Stop</button>
-                  </>
-                ) : (
-                  <button className="btn btn-success" onClick={() => void handlePower(s.id, s.name, 'start')}>Start</button>
-                )}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -230,6 +241,7 @@ function DashboardPage() {
 
 function CreateServerPage() {
   const { client, isDesktop } = useTalos();
+  const { refreshServers } = useServers();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [name, setName] = useState('');
@@ -246,6 +258,7 @@ function CreateServerPage() {
     setError(null);
     try {
       const created = await client.createServer({ name, loader, mcVersion, port, ramMaxMb, acceptEula });
+      await refreshServers();
       toast(`Created "${created.name}" — downloading ${loader} ${mcVersion}…`, 'info');
       navigate(`/servers/${created.id}`);
     } catch (err) {
@@ -261,6 +274,7 @@ function CreateServerPage() {
       const dir = isDesktop && window.talosDesktop ? await window.talosDesktop.pickDirectory() : importDir;
       if (!dir) return;
       const imported = await client.importServer({ name: name || 'Imported Server', directory: dir });
+      await refreshServers();
       toast(`Imported "${imported.name}"`, 'success');
       navigate(`/servers/${imported.id}`);
     } catch (err) {
@@ -336,8 +350,10 @@ function ServerWorkspace() {
   const { id, tab: rawTab } = useParams<{ id: string; tab?: string }>();
   const navigate = useNavigate();
   const { client, wsClient } = useTalos();
+  const { refreshServers, updateServerState } = useServers();
   const { toast } = useToast();
   const [server, setServer] = useState<ServerDetail | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
   const validTabs = ['dashboard', 'console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
   type TabName = (typeof validTabs)[number];
   const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
@@ -347,7 +363,6 @@ function ServerWorkspace() {
   const [filter, setFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL');
   const [search, setSearch] = useState('');
   const [cmd, setCmd] = useState('');
-  const [files, setFiles] = useState<FileEntry[]>([]);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [mods, setMods] = useState<InstalledModEntry[]>([]);
   const [modQuery, setModQuery] = useState('');
@@ -355,40 +370,64 @@ function ServerWorkspace() {
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
   const [cron, setCron] = useState('0 4 * * *');
   const [schedAction, setSchedAction] = useState<ScheduleAction>('backup');
+  const consoleRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
 
   const refresh = async () => {
     if (!id) return;
     const s = await client.getServer(id);
     setServer(s);
+    updateServerState(s.id, s.state);
     const l = await client.getLogs(id, 200);
-    setLogs((l.lines ?? []) as unknown as string[]);
+    setLogs((l.lines ?? []).map(toLineText));
   };
 
   useEffect(() => {
+    setServer(null);
+    setTelemetry(null);
+    setLogs([]);
+    setBackups([]);
+    setMods([]);
+    setModQuery('');
+    setModResults([]);
+    setSchedules([]);
+    stickToBottomRef.current = true;
     void refresh();
     if (!id || !wsClient) return;
     wsClient.connect();
-    wsClient.subscribe(id, ['console', 'telemetry', 'status', 'state']);
+    wsClient.subscribe(id, ['console', 'telemetry', 'state']);
     const off = wsClient.onMessage((msg) => {
       if (msg.serverId !== id) return;
-      if (msg.type === 'console.history' && Array.isArray(msg.lines)) setLogs(msg.lines);
-      if (msg.type === 'console.line' && typeof msg.line === 'string') {
-        setLogs((prev) => [...prev.slice(-1499), msg.line!]);
-      }
-      if (msg.type === 'server.state') {
-        const payload = msg.payload as { state?: string; reason?: string } | undefined;
-        const nextState = payload?.state ?? (msg as { state?: string }).state;
+      if (msg.type === 'console.history') {
+        const payload = msg.payload as ConsoleHistoryPayload | undefined;
+        if (Array.isArray(payload?.lines)) {
+          setLogs(payload.lines.map(toLineText));
+        }
+      } else if (msg.type === 'console.line') {
+        const text = toLineText(msg.payload);
+        if (text) {
+          setLogs((prev) => [...prev.slice(-1499), text]);
+        }
+      } else if (msg.type === 'telemetry.tick') {
+        const payload = msg.payload as TelemetryPayload | undefined;
+        if (payload) setTelemetry(payload);
+      } else if (msg.type === 'server.state') {
+        const payload = msg.payload as ServerStatePayload | undefined;
+        const nextState = payload?.state;
         if (nextState) {
-          setServer((prev) => (prev ? { ...prev, state: nextState as ServerDetail['state'] } : prev));
+          setServer((prev) => (prev ? { ...prev, state: nextState } : prev));
+          updateServerState(id, nextState);
+          if (nextState === 'stopped' || nextState === 'crashed' || nextState === 'downloading') {
+            setTelemetry(null);
+          }
           if (payload?.reason === 'install_complete') {
             toast('Server loader installed and ready', 'success');
           } else if (payload?.reason === 'install_failed') {
             toast('Server loader installation failed', 'error');
           }
         }
-      }
-      if (msg.type === 'server.install') {
-        const payload = msg.payload as { phase?: string; message?: string } | undefined;
+      } else if (msg.type === 'server.install') {
+        const payload = msg.payload as ServerInstallPayload | undefined;
         if (payload?.phase === 'error' && payload.message) {
           toast(`Install error: ${payload.message}`, 'error');
         }
@@ -396,7 +435,7 @@ function ServerWorkspace() {
     });
     return () => {
       off();
-      wsClient.unsubscribe(id, ['console', 'telemetry', 'status', 'state']);
+      wsClient.unsubscribe(id, ['console', 'telemetry', 'state']);
     };
   }, [id, client, wsClient]);
 
@@ -404,35 +443,40 @@ function ServerWorkspace() {
     if (!id || !server) return;
     if (!['downloading', 'starting', 'stopping', 'restarting'].includes(server.state)) return;
     const timer = setInterval(() => {
-      void client.getServer(id).then(setServer).catch(() => {});
-    }, 2000);
+      void client.getServer(id).then((s) => {
+        setServer(s);
+        updateServerState(s.id, s.state);
+      }).catch(() => {});
+    }, 5000);
     return () => clearInterval(timer);
-  }, [id, server?.state, client]);
+  }, [id, server?.state, client, updateServerState]);
 
   useEffect(() => {
     if (!id) return;
-    if (tab === 'files') void client.listFiles(id).then((r) => setFiles(r.entries ?? []));
     if (tab === 'backups') void client.listBackups(id).then((r) => setBackups(r.backups ?? []));
     if (tab === 'mods') void client.listInstalledMods(id).then((r) => setMods(r.mods ?? []));
     if (tab === 'schedules') void client.listSchedules(id).then((r) => setSchedules(r.schedules ?? []));
   }, [id, tab, client]);
 
-  if (!id || !server) return <div style={{ color: 'var(--text-muted)' }}>Loading server…</div>;
-
-  const toLineText = (entry: unknown): string => {
-    if (typeof entry === 'string') return entry;
-    if (entry && typeof entry === 'object') {
-      const obj = entry as { text?: string; line?: string; message?: string };
-      return String(obj.text ?? obj.line ?? obj.message ?? JSON.stringify(entry));
-    }
-    return String(entry ?? '');
-  };
-
-  const filteredLogs = logs.map(toLineText).filter((line) => {
+  const filteredLogs = logs.filter((line) => {
     if (filter !== 'ALL' && !line.toUpperCase().includes(filter)) return false;
     if (search && !line.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
+
+  useEffect(() => {
+    if (tab !== 'console') return;
+    const el = consoleRef.current;
+    if (!el || !stickToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [filteredLogs.length, tab]);
+
+  if (!id || !server) return <div style={{ color: 'var(--text-muted)' }}>Loading server…</div>;
+
+  const canStart = server.state === 'stopped' || server.state === 'crashed';
+  const canStop = server.state === 'running' || server.state === 'starting';
+  const canRestart = server.state === 'running';
+  const canKill = server.state === 'running' || server.state === 'starting' || server.state === 'stopping' || server.state === 'restarting';
 
   const sendCommand = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -470,10 +514,10 @@ function ServerWorkspace() {
           <span style={{ color: 'var(--text-muted)' }}>PORT {server.port}</span>
         </div>
         <div className="ribbon-actions">
-          <button className="btn btn-success" onClick={() => void handlePower('start')}>Start</button>
-          <button className="btn" onClick={() => void handlePower('restart')}>Restart</button>
-          <button className="btn" onClick={() => void handlePower('stop')}>Stop</button>
-          <button className="btn btn-danger" onClick={() => void handlePower('kill')}>Kill</button>
+          <button className="btn btn-success" disabled={!canStart} onClick={() => void handlePower('start')}>Start</button>
+          <button className="btn" disabled={!canRestart} onClick={() => void handlePower('restart')}>Restart</button>
+          <button className="btn" disabled={!canStop} onClick={() => void handlePower('stop')}>Stop</button>
+          <button className="btn btn-danger" disabled={!canKill} onClick={() => void handlePower('kill')}>Kill</button>
         </div>
       </div>
 
@@ -491,6 +535,38 @@ function ServerWorkspace() {
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>PORT</div>
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>{server.port}</div>
           </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>CPU</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+              {telemetry?.cpuPercent != null ? `${telemetry.cpuPercent.toFixed(1)}%` : '—'}
+            </div>
+          </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>RAM</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+              {telemetry?.ramUsedMb != null
+                ? `${Math.round(telemetry.ramUsedMb)} / ${telemetry.ramMaxMb ?? server.ramMaxMb ?? '?'} MB`
+                : '—'}
+            </div>
+          </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>PLAYERS</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+              {telemetry ? `${telemetry.playersOnline} / ${telemetry.playersMax}` : '—'}
+            </div>
+          </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>UPTIME</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+              {formatUptime(telemetry?.uptimeSec)}
+            </div>
+          </div>
+          <div className="card">
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>DISK</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+              {telemetry?.diskMb != null ? `${telemetry.diskMb.toFixed(1)} MB` : '—'}
+            </div>
+          </div>
         </div>
       )}
 
@@ -504,7 +580,15 @@ function ServerWorkspace() {
             ))}
             <input className="input" style={{ maxWidth: 260, marginLeft: 'auto' }} placeholder="Filter logs…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <div className="console-box">
+          <div
+            ref={consoleRef}
+            className="console-box"
+            onScroll={() => {
+              const el = consoleRef.current;
+              if (!el) return;
+              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }}
+          >
             {filteredLogs.length === 0 ? (
               <div style={{ color: 'var(--text-muted)' }}>No log output yet.</div>
             ) : (
@@ -602,7 +686,7 @@ function ServerWorkspace() {
         </div>
       )}
 
-      {tab === 'files' && <FilesPanel serverId={id} />}
+      {tab === 'files' && <FilesPanel serverId={id} serverState={server.state} />}
 
       {tab === 'backups' && (
         <div className="card">
@@ -731,7 +815,7 @@ function ServerWorkspace() {
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>DIRECTORY</div>
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{server.directory}</code>
           </div>
-          <PropertiesPanel serverId={id} />
+          <PropertiesPanel serverId={id} serverState={server.state} />
           <div className="card" style={{ borderColor: 'var(--status-danger-border)' }}>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 13, color: 'var(--status-danger-text)', marginBottom: 8 }}>
               DANGER ZONE
@@ -755,6 +839,7 @@ function ServerWorkspace() {
                       if (!window.confirm(confirmMsg)) return;
                       try {
                         await client.deleteServer(id, isManaged);
+                        await refreshServers();
                         toast(`${isManaged ? 'Deleted' : 'Removed'} "${server.name}"`, 'success');
                         navigate('/');
                       } catch (err) {
@@ -880,13 +965,8 @@ function SettingsPage() {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  const { client } = useTalos();
+  const { servers } = useServers();
   const location = useLocation();
-  const [servers, setServers] = useState<ServerSummary[]>([]);
-
-  useEffect(() => {
-    client.listServers().then((res) => setServers(res.servers)).catch(() => {});
-  }, [client, location.pathname]);
 
   const matchServer = location.pathname.match(/^\/servers\/([^/]+)/);
   const currentServerId = matchServer && matchServer[1] !== 'new' ? matchServer[1] : servers[0]?.id;
