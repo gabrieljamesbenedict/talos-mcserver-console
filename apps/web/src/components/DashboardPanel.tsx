@@ -35,14 +35,17 @@ function Sparkline({
   samples,
   maxValue,
   stroke = 'var(--accent)',
+  fill = 'rgba(200, 138, 75, 0.12)',
 }: {
   samples: number[];
   maxValue: number;
   stroke?: string;
+  fill?: string;
 }) {
   const width = 120;
-  const height = 26;
+  const height = 22;
   const padY = 2;
+  const baselineY = height - padY;
 
   if (samples.length < 2) {
     return (
@@ -54,10 +57,10 @@ function Sparkline({
       >
         <line
           x1={0}
-          y1={height - padY}
+          y1={baselineY}
           x2={width}
-          y2={height - padY}
-          stroke="var(--border-hairline)"
+          y2={baselineY}
+          stroke="var(--border-strong)"
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
@@ -68,14 +71,14 @@ function Sparkline({
   const ceiling = Math.max(maxValue, ...samples, 1);
   const stepX = width / Math.max(samples.length - 1, 1);
   const usableHeight = height - padY * 2;
-  const points = samples
-    .map((val, idx) => {
-      const clamped = Math.max(0, val);
-      const x = (idx * stepX).toFixed(2);
-      const y = (height - padY - (clamped / ceiling) * usableHeight).toFixed(2);
-      return `${x},${y}`;
-    })
-    .join(' ');
+  const coords = samples.map((val, idx) => {
+    const clamped = Math.max(0, val);
+    const x = (idx * stepX).toFixed(2);
+    const y = (baselineY - (clamped / ceiling) * usableHeight).toFixed(2);
+    return { x, y };
+  });
+  const linePoints = coords.map((p) => `${p.x},${p.y}`).join(' ');
+  const areaPoints = `0,${baselineY} ${linePoints} ${width},${baselineY}`;
 
   return (
     <svg
@@ -84,6 +87,16 @@ function Sparkline({
       preserveAspectRatio="none"
       aria-hidden="true"
     >
+      <line
+        x1={0}
+        y1={baselineY}
+        x2={width}
+        y2={baselineY}
+        stroke="var(--border-hairline)"
+        strokeWidth={1}
+        vectorEffect="non-scaling-stroke"
+      />
+      <polygon fill={fill} points={areaPoints} />
       <polyline
         fill="none"
         stroke={stroke}
@@ -91,7 +104,7 @@ function Sparkline({
         strokeLinejoin="round"
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
-        points={points}
+        points={linePoints}
       />
     </svg>
   );
@@ -227,10 +240,6 @@ export function DashboardPanel({
   }, [server.id, client, wsClient]);
 
   const ramMax = telemetry?.ramMaxMb ?? server.ramMaxMb ?? 0;
-  const ramPct =
-    telemetry?.ramUsedMb != null && ramMax > 0
-      ? Math.min(100, Math.round((telemetry.ramUsedMb / ramMax) * 100))
-      : 0;
   const playersMax = telemetry?.playersMax ?? server.playersMax ?? 20;
   const isRunning = server.state === 'running';
   const isManaged = /[\\/](?:Talos-Console|\.talos-console)[\\/]servers[\\/]/i.test(
@@ -301,30 +310,37 @@ export function DashboardPanel({
             <div className="metric-value">
               {telemetry?.cpuPercent != null ? `${telemetry.cpuPercent.toFixed(1)}%` : '—'}
             </div>
-            <Sparkline samples={cpuHistory} maxValue={100} stroke="var(--accent)" />
+            <Sparkline
+              samples={cpuHistory}
+              maxValue={100}
+              stroke="var(--accent)"
+              fill="rgba(200, 138, 75, 0.14)"
+            />
           </div>
           <div className="metric-cell">
             <div className="metric-label">Memory</div>
             <div className="metric-value">
               {telemetry?.ramUsedMb != null ? `${Math.round(telemetry.ramUsedMb)} MB` : '—'}
+              {ramMax > 0 && <span className="metric-value-denom"> / {ramMax} MB</span>}
             </div>
-            <div className="metric-sub">{ramMax ? `of ${ramMax} MB` : '—'}</div>
-            {telemetry?.ramUsedMb != null && ramMax > 0 && (
-              <div className="bar-track">
-                <div className="bar-fill" style={{ width: `${ramPct}%` }} />
-              </div>
-            )}
-            <Sparkline samples={ramHistory} maxValue={ramMax || 1} stroke="var(--accent-soft)" />
+            <Sparkline
+              samples={ramHistory}
+              maxValue={ramMax > 0 && (telemetry?.ramUsedMb ?? 0) > ramMax * 0.1 ? ramMax : Math.max(...ramHistory, 1) * 1.25}
+              stroke="var(--accent-soft)"
+              fill="rgba(229, 194, 135, 0.12)"
+            />
           </div>
           <div className="metric-cell">
             <div className="metric-label">Uptime</div>
             <div className="metric-value">{formatUptime(telemetry?.uptimeSec)}</div>
+            <div className="metric-sub">{isRunning ? 'since start' : server.state}</div>
           </div>
           <div className="metric-cell">
             <div className="metric-label">Disk</div>
             <div className="metric-value">
               {telemetry?.diskMb != null ? `${telemetry.diskMb.toFixed(1)} MB` : '—'}
             </div>
+            <div className="metric-sub">{isManaged ? 'managed dir' : 'imported dir'}</div>
           </div>
         </div>
 

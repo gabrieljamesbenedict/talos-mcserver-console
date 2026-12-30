@@ -437,7 +437,9 @@ textarea {
 }
 
 .metric-cell {
-  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px;
   border-right: 1px solid var(--border-hairline);
   min-width: 0;
 }
@@ -453,7 +455,7 @@ textarea {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .metric-value {
@@ -465,13 +467,21 @@ textarea {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+.metric-value-denom {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .metric-sub {
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-muted);
-  margin-top: 2px;
+  margin-top: auto;
+  padding-top: 6px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -827,8 +837,10 @@ input[type='checkbox']:disabled {
 .sparkline {
   display: block;
   width: 100%;
-  height: 26px;
-  margin-top: 6px;
+  height: 22px;
+  margin-top: auto;
+  padding-top: 6px;
+  box-sizing: content-box;
 }
 
 .add-server-grid {
