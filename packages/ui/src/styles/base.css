@@ -617,6 +617,14 @@ textarea {
   background: rgba(255, 255, 255, 0.015);
 }
 
+.table tbody tr.table-row-clickable {
+  cursor: pointer;
+}
+
+.table tbody tr.table-row-clickable:hover {
+  background: var(--bg-elevated);
+}
+
 .empty-state {
   padding: 28px 16px;
   text-align: center;
