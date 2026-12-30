@@ -84,6 +84,12 @@ Temporary backlog for bit-by-bit GUI refinements. Delete this file once items ar
   - `function-permission-level`: `1` | `2` | `3` | `4`
   - `region-file-compression`: `deflate` | `lz4` | `none`
 
+## Files (`/servers/:id/files`) *(Low priority for list layout)*
+
+- [ ] **Open file editor in a reusable modal instead of inline above the table:** Extract/extend a reusable modal shell (building on `DialogModal.tsx` / `.modal-backdrop`) that supports larger content modals (header, scrollable body, footer actions, `Esc` / unsaved-changes guard) so other components can reuse it later.
+- [ ] **Large file handling:** Prevent opening files above a configurable size threshold (and binary files) in the text editor; instead show a **`Download`** button (with a download endpoint in `core` if not yet present).
+- [ ] *(Minor / low prio)* Populate the `SIZE` column for files (currently showing `—` in the screenshot).
+
 ## Global UI / Theme Fixes
 
 - [ ] **Checkboxes match the app color scheme:** Replace default blue browser checkboxes with themed charcoal-bronze controls (`accent-color: var(--accent)` and/or custom styled checkbox) across the whole app (`packages/ui/src/styles/base.css`).
