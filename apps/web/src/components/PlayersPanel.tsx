@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import type { PlayerEventPayload, PlayerLists, ServerStatePayload } from '@talos/sdk';
+import type { ActivityEvent, PlayerEventPayload, PlayerLists, ServerStatePayload } from '@talos/sdk';
 import { useTalos } from '../context/TalosContext';
 import { useToast } from '../context/ToastContext';
 import { PromptDialog } from './DialogModal';
+import { PlayerAvatar, formatSessionDuration } from './PlayerAvatar';
 
 type ListTab = 'online' | 'whitelist' | 'ops' | 'banned-players' | 'banned-ips';
 
@@ -17,11 +18,22 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [kickTarget, setKickTarget] = useState<string | null>(null);
+  const [activity, setActivity] = useState<ActivityEvent[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const load = async () => {
     try {
-      const data = await client.getPlayers(serverId);
+      const [data, act] = await Promise.all([
+        client.getPlayers(serverId),
+        client.getActivity(serverId).catch(() => ({ events: [] as ActivityEvent[] })),
+      ]);
       setLists(data ?? {});
+      setActivity(act?.events ?? []);
     } catch (err) {
       toast(`Failed to load players: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
@@ -32,6 +44,7 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
   useEffect(() => {
     setLoading(true);
     setLists({});
+    setActivity([]);
     void load();
   }, [serverId, client]);
 
@@ -50,6 +63,10 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
           else if (payload.action === 'leave') online.delete(payload.player);
           return { ...prev, online: [...online] };
         });
+      } else if (msg.type === 'activity.event') {
+        const event = msg.payload as ActivityEvent | undefined;
+        if (!event?.id) return;
+        setActivity((prev) => (prev.some((e) => e.id === event.id) ? prev : [...prev.slice(-199), event]));
       } else if (msg.type === 'server.state') {
         const payload = msg.payload as ServerStatePayload | undefined;
         if (payload?.state === 'stopped' || payload?.state === 'crashed') {
@@ -114,6 +131,13 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
       toast(`Kick failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     }
   };
+
+  const joinEventByPlayer = new Map<string, ActivityEvent>();
+  for (const ev of activity) {
+    if (ev.kind === 'join' && ev.player) {
+      joinEventByPlayer.set(ev.player, ev);
+    }
+  }
 
   const tabs: Array<{ id: ListTab; label: string; count: number }> = [
     { id: 'online', label: 'Online', count: lists.online?.length ?? 0 },
@@ -189,16 +213,28 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
           <div className="empty-state">No players currently online.</div>
         ) : (
           <table className="table">
-            <thead><tr><th>Player</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <thead><tr><th>Player</th><th>Session</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
-              {lists.online!.map((name) => (
-                <tr key={name}>
-                  <td className="mono">{name}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <button type="button" className="btn btn-danger btn-sm" onClick={() => setKickTarget(name)}>Kick</button>
-                  </td>
-                </tr>
-              ))}
+              {lists.online!.map((name) => {
+                const joinEv = joinEventByPlayer.get(name);
+                const dur = joinEv ? formatSessionDuration(joinEv.ts, nowMs) : '';
+                return (
+                  <tr key={name}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <PlayerAvatar name={name} size={24} />
+                        <span className="mono">{name}</span>
+                      </div>
+                    </td>
+                    <td className="mono tabular" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                      {joinEv ? `joined ${joinEv.time.slice(0, 5)}${dur ? ` · ${dur}` : ''}` : 'online'}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button type="button" className="btn btn-danger btn-sm" onClick={() => setKickTarget(name)}>Kick</button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )
@@ -211,7 +247,12 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
             <tbody>
               {lists.whitelist!.map((p) => (
                 <tr key={p.name}>
-                  <td className="mono">{p.name}</td>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <PlayerAvatar name={p.name} size={24} />
+                      <span className="mono">{p.name}</span>
+                    </div>
+                  </td>
                   <td className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>{p.uuid ?? '—'}</td>
                   <td style={{ textAlign: 'right' }}>
                     <button type="button" className="btn btn-danger btn-sm" onClick={() => void handleRemove('whitelist', p.name)}>Remove</button>
@@ -230,7 +271,12 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
             <tbody>
               {lists.ops!.map((p) => (
                 <tr key={p.name}>
-                  <td className="mono">{p.name}</td>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <PlayerAvatar name={p.name} size={24} />
+                      <span className="mono">{p.name}</span>
+                    </div>
+                  </td>
                   <td className="mono tabular">{p.level ?? 4}</td>
                   <td style={{ textAlign: 'right' }}>
                     <button type="button" className="btn btn-danger btn-sm" onClick={() => void handleRemove('ops', p.name)}>Deop</button>
@@ -249,7 +295,12 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
             <tbody>
               {lists.bannedPlayers!.map((p) => (
                 <tr key={p.name}>
-                  <td className="mono">{p.name}</td>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <PlayerAvatar name={p.name} size={24} />
+                      <span className="mono">{p.name}</span>
+                    </div>
+                  </td>
                   <td style={{ color: 'var(--text-muted)' }}>{p.reason ?? '—'}</td>
                   <td style={{ textAlign: 'right' }}>
                     <button type="button" className="btn btn-sm" onClick={() => void handleRemove('banned-players', p.name)}>Unban</button>
