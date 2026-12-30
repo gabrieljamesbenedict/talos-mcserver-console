@@ -4,11 +4,20 @@ import { atomicWriteFileSync } from './config.js';
 
 export type PropertyValue = string | number | boolean;
 
+function unescapePropertyValue(raw: string): string {
+  return raw.replace(/\\([:=\\])/g, '$1');
+}
+
+function escapePropertyValue(raw: string): string {
+  return raw.replace(/\\/g, '\\\\').replace(/:/g, '\\:');
+}
+
 function parseValue(raw: string): PropertyValue {
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  if (/^-?\d+$/.test(raw)) return Number(raw);
-  return raw;
+  const unescaped = unescapePropertyValue(raw);
+  if (unescaped === 'true') return true;
+  if (unescaped === 'false') return false;
+  if (/^-?\d+$/.test(unescaped)) return Number(unescaped);
+  return unescaped;
 }
 
 export function readServerProperties(serverDir: string): Record<string, PropertyValue> {
@@ -45,7 +54,8 @@ export function writeServerProperties(
 
   const lines = ['#Minecraft server properties', `#Updated by Talos at ${new Date().toISOString()}`];
   for (const [k, v] of Object.entries(merged)) {
-    lines.push(`${k}=${String(v)}`);
+    const serialized = typeof v === 'string' ? escapePropertyValue(v) : String(v);
+    lines.push(`${k}=${serialized}`);
   }
 
   const filePath = path.join(serverDir, 'server.properties');
