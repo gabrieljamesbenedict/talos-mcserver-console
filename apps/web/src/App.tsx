@@ -25,6 +25,42 @@ import { PlayersPanel } from './components/PlayersPanel';
 import { FilesPanel } from './components/FilesPanel';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ConfirmDialog } from './components/DialogModal';
+import { CreateServerPanel } from './components/CreateServerPanel';
+import { DashboardPanel } from './components/DashboardPanel';
+import { SchedulesPanel } from './components/SchedulesPanel';
+
+function isLocalCoreUrl(url: string): boolean {
+  try {
+    const h = new URL(url).hostname;
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+  } catch {
+    return false;
+  }
+}
+
+async function openLocalFolder(
+  dirPath: string,
+  isDesktop: boolean,
+  baseUrl: string,
+  client: { openFolder: (p: string) => Promise<{ ok: boolean; path: string }> },
+  toast: (msg: string, type?: 'info' | 'success' | 'warn' | 'error') => void,
+): Promise<void> {
+  try {
+    const desktopOpen = (window as { talosDesktop?: { openPath?: (p: string) => Promise<string> } }).talosDesktop?.openPath;
+    if (isDesktop && desktopOpen) {
+      const err = await desktopOpen(dirPath);
+      if (err) toast(`Failed to open folder: ${err}`, 'error');
+      return;
+    }
+    if (isLocalCoreUrl(baseUrl)) {
+      await client.openFolder(dirPath);
+      return;
+    }
+    toast('Open Folder is only available on the host machine.', 'warn');
+  } catch (err) {
+    toast(`Failed to open folder: ${err instanceof Error ? err.message : String(err)}`, 'error');
+  }
+}
 
 const dateTimeFmt = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
@@ -823,107 +859,12 @@ function ServerWorkspace() {
       </div>
 
       {tab === 'dashboard' && (
-        <div className="workspace-grid">
-          <div style={{ display: 'grid', gap: 20, minWidth: 0 }}>
-            <div className="metric-strip">
-              <div className="metric-cell">
-                <div className="metric-label">CPU</div>
-                <div className="metric-value">
-                  {telemetry?.cpuPercent != null ? `${telemetry.cpuPercent.toFixed(1)}%` : '—'}
-                </div>
-              </div>
-              <div className="metric-cell">
-                <div className="metric-label">Memory</div>
-                <div className="metric-value">
-                  {telemetry?.ramUsedMb != null ? `${Math.round(telemetry.ramUsedMb)} MB` : '—'}
-                </div>
-                <div className="metric-sub">{ramMax ? `of ${ramMax} MB` : '—'}</div>
-                {telemetry?.ramUsedMb != null && ramMax > 0 && (
-                  <div className="bar-track">
-                    <div className="bar-fill" style={{ width: `${ramPct}%` }} />
-                  </div>
-                )}
-              </div>
-              <div className="metric-cell">
-                <div className="metric-label">Players</div>
-                <div className="metric-value">
-                  {telemetry ? `${telemetry.playersOnline} / ${telemetry.playersMax}` : '—'}
-                </div>
-              </div>
-              <div className="metric-cell">
-                <div className="metric-label">Uptime</div>
-                <div className="metric-value">{formatUptime(telemetry?.uptimeSec)}</div>
-              </div>
-              <div className="metric-cell">
-                <div className="metric-label">Disk</div>
-                <div className="metric-value">
-                  {telemetry?.diskMb != null ? `${telemetry.diskMb.toFixed(1)} MB` : '—'}
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <h2 className="section-heading" style={{ margin: 0 }}>Recent Output</h2>
-                <Link className="btn btn-sm btn-ghost" to={`/servers/${id}/console`}>Open Console</Link>
-              </div>
-              <div className="console-box console-box-compact">
-                {logs.length === 0 ? (
-                  <div style={{ color: 'var(--text-muted)' }}>No log output yet. Start the server to stream logs.</div>
-                ) : (
-                  logs.slice(-14).map((line, i) => {
-                    const cls = line.includes('ERROR') ? 'console-line-error' : line.includes('WARN') ? 'console-line-warn' : 'console-line-info';
-                    return <div key={i} className={cls}>{line}</div>;
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-
-          <aside className="card">
-            <h2 className="section-heading">Instance Details</h2>
-            <div className="meta-list">
-              <div className="meta-row">
-                <span className="meta-key">Address</span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost mono tabular"
-                  style={{ padding: '2px 6px' }}
-                  onClick={() => void copyText(hostDisplay, 'server address')}
-                  title="Copy address"
-                >
-                  {hostDisplay}
-                </button>
-              </div>
-              <div className="meta-row">
-                <span className="meta-key">Server ID</span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost mono"
-                  style={{ padding: '2px 6px', fontSize: 11, color: 'var(--text-secondary)' }}
-                  onClick={() => void copyText(server.id, 'server ID')}
-                  title="Copy ID"
-                >
-                  {server.id}
-                </button>
-              </div>
-              <div className="meta-row">
-                <span className="meta-key">Loader</span>
-                <span className="meta-val">{server.loader.toUpperCase()} {server.mcVersion}</span>
-              </div>
-              <div className="meta-row">
-                <span className="meta-key">RAM Limit</span>
-                <span className="meta-val tabular">{server.ramMaxMb ?? '—'} MB</span>
-              </div>
-              <div className="meta-row">
-                <span className="meta-key">Storage</span>
-                <span className="meta-val" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                  {isManaged ? 'Managed' : 'Imported'}
-                </span>
-              </div>
-            </div>
-          </aside>
-        </div>
+        <DashboardPanel
+          server={server}
+          telemetry={telemetry}
+          recentLogs={logs}
+          onOpenConsole={() => navigate(`/servers/${id}/console`)}
+        />
       )}
 
       {tab === 'console' && (
@@ -1183,119 +1124,57 @@ function ServerWorkspace() {
         </div>
       )}
 
-      {tab === 'schedules' && (
-        <div>
-          <form
-            className="toolbar-row"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await client.createSchedule(id, {
-                  cron: cron.trim(),
-                  action: schedAction,
-                  payload: schedAction === 'command' && schedPayload.trim() ? schedPayload.trim() : undefined,
-                });
-                const r = await client.listSchedules(id);
-                setSchedules(r.schedules);
-                setSchedPayload('');
-                toast(`Scheduled ${schedAction} (${cron})`, 'success');
-              } catch (err) {
-                toast(`Schedule failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-              }
-            }}
-          >
-            <input
-              className="input mono"
-              style={{ maxWidth: 160 }}
-              value={cron}
-              onChange={(e) => setCron(e.target.value)}
-              placeholder="0 4 * * *"
-              title="5-field cron expression (min hour dom mon dow)"
-              required
-            />
-            <select className="select" style={{ maxWidth: 140 }} value={schedAction} onChange={(e) => setSchedAction(e.target.value as ScheduleAction)}>
-              <option value="backup">backup</option>
-              <option value="restart">restart</option>
-              <option value="start">start</option>
-              <option value="stop">stop</option>
-              <option value="command">command</option>
-            </select>
-            {schedAction === 'command' && (
-              <input
-                className="input"
-                style={{ flex: 1, minWidth: 180 }}
-                value={schedPayload}
-                onChange={(e) => setSchedPayload(e.target.value)}
-                placeholder="say Server restarting in 5 minutes"
-                required
-              />
-            )}
-            <button className="btn btn-primary" type="submit">Add Schedule</button>
-          </form>
+      {tab === 'schedules' && <SchedulesPanel serverId={id} />}
 
-          {schedules.length === 0 ? (
-            <div className="empty-state">No automated schedules configured. Use standard 5-field cron expressions (e.g. <code className="mono">0 4 * * *</code> for daily at 04:00).</div>
-          ) : (
-            <table className="table">
-              <thead><tr><th>Cron</th><th>Action</th><th>Last Run</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
-              <tbody>
-                {schedules.map((s) => (
-                  <tr key={s.id}>
-                    <td className="mono">{s.cron}</td>
-                    <td className="mono" style={{ fontSize: 12 }}>
-                      {s.action}{s.payload ? ` (${s.payload})` : ''}
-                    </td>
-                    <td className="tabular" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                      {formatDateTime(s.last_run_at)}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        onClick={async () => {
-                          try {
-                            await client.deleteSchedule(id, s.id);
-                            const r = await client.listSchedules(id);
-                            setSchedules(r.schedules);
-                            toast('Schedule deleted', 'success');
-                          } catch (err) {
-                            toast(`Delete schedule failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-                          }
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
+      {tab === 'settings' && (() => {
+        const canDelete = !['running', 'starting', 'stopping', 'downloading'].includes(server.state);
+        const canOpenFolder = isLocalCoreUrl(baseUrl) || Boolean((window as { talosDesktop?: { openPath?: unknown } }).talosDesktop?.openPath);
+        return (
+          <div style={{ maxWidth: 820 }}>
+            <div className="meta-row" style={{ marginBottom: 20, alignItems: 'center' }}>
+              <span className="meta-key">Server Directory</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <code className="meta-val" style={{ wordBreak: 'break-all' }}>{server.directory}</code>
+                {canOpenFolder && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void openLocalFolder(server.directory, false, baseUrl, client, toast)}
+                  >
+                    Open Folder
+                  </button>
+                )}
+              </div>
+            </div>
 
-      {tab === 'settings' && (
-        <div style={{ maxWidth: 780 }}>
-          <div className="meta-row" style={{ marginBottom: 20 }}>
-            <span className="meta-key">Server Directory</span>
-            <code className="meta-val">{server.directory}</code>
+            <PropertiesPanel serverId={id} serverState={server.state} />
+
+            <div className="section-block" style={{ borderTopColor: 'var(--status-danger-border)' }}>
+              <h3 className="section-heading" style={{ color: 'var(--status-danger-text)' }}>Danger Zone</h3>
+              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', margin: '0 0 12px' }}>
+                {isManaged
+                  ? 'Permanently delete this server and all of its files on disk.'
+                  : 'Remove this imported server from Talos without deleting its files on disk.'}
+              </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={!canDelete}
+                  onClick={() => setDeleteServerOpen(true)}
+                >
+                  {deleteLabel}
+                </button>
+                {!canDelete && (
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Stop the server before deleting it.
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
-
-          <PropertiesPanel serverId={id} serverState={server.state} />
-
-          <div className="section-block" style={{ borderTopColor: 'var(--status-danger-border)' }}>
-            <h3 className="section-heading" style={{ color: 'var(--status-danger-text)' }}>Danger Zone</h3>
-            <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', margin: '0 0 12px' }}>
-              {isManaged
-                ? 'Permanently delete this server and all of its files on disk.'
-                : 'Remove this imported server from Talos without deleting its files on disk.'}
-            </p>
-            <button type="button" className="btn btn-danger" onClick={() => setDeleteServerOpen(true)}>
-              {deleteLabel}
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       <ConfirmDialog
         open={Boolean(restoreTarget)}
@@ -1377,16 +1256,23 @@ function ServerWorkspace() {
 }
 
 function SettingsPage() {
-  const { client, disconnect, isDesktop, deviceId } = useTalos();
+  const { client, disconnect, isDesktop, deviceId, baseUrl } = useTalos();
   const { toast } = useToast();
-  const [info, setInfo] = useState<CoreInfo & { coreVersion?: string; javaCount?: number; dataDir?: string } | null>(null);
+  const [info, setInfo] = useState<CoreInfo | null>(null);
   const [config, setConfig] = useState<CoreConfig | null>(null);
+  const [portDraft, setPortDraft] = useState('25580');
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
+  const [javaOpen, setJavaOpen] = useState(false);
+  const [javaRuntimes, setJavaRuntimes] = useState<Array<{ path: string; version: string; major: number; vendor: string }> | null>(null);
+  const [javaLoading, setJavaLoading] = useState(false);
   const [pairRole, setPairRole] = useState<Role>('admin');
   const [pairPin, setPairPin] = useState<PairingStartResult | null>(null);
   const [generatingPin, setGeneratingPin] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<DeviceRecord | null>(null);
   const [revoking, setRevoking] = useState(false);
+  const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
+
+  const canOpenFolder = isDesktop || isLocalCoreUrl(baseUrl);
 
   const load = async () => {
     try {
@@ -1395,8 +1281,9 @@ function SettingsPage() {
         client.getConfig(),
         client.listDevices(),
       ]);
-      setInfo(inf as (CoreInfo & { coreVersion?: string; javaCount?: number; dataDir?: string }) | null);
+      setInfo(inf);
       setConfig(cfg);
+      setPortDraft(String(cfg.lanPort));
       setDevices(dev.devices ?? []);
     } catch (err) {
       toast(`Failed to load settings: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -1406,6 +1293,36 @@ function SettingsPage() {
   useEffect(() => {
     void load();
   }, [client]);
+
+  const toggleJavaList = async () => {
+    const next = !javaOpen;
+    setJavaOpen(next);
+    if (next && javaRuntimes === null) {
+      setJavaLoading(true);
+      try {
+        const res = await client.listJavaRuntimes();
+        setJavaRuntimes(res.runtimes ?? []);
+      } catch (err) {
+        toast(`Failed to load Java runtimes: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        setJavaLoading(false);
+      }
+    }
+  };
+
+  const patchConfig = async (patch: Partial<CoreConfig>, label: string) => {
+    try {
+      const updated = await client.updateConfig(patch);
+      setConfig(updated);
+      setPortDraft(String(updated.lanPort));
+      toast(
+        updated.restartRequired ? `${label} — restart daemon to apply` : label,
+        'success',
+      );
+    } catch (err) {
+      toast(`Failed to update config: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
 
   const handleGeneratePin = async () => {
     setGeneratingPin(true);
@@ -1421,7 +1338,7 @@ function SettingsPage() {
   };
 
   return (
-    <div style={{ maxWidth: 760 }}>
+    <div style={{ maxWidth: 820 }}>
       <div className="page-header">
         <div>
           <h1 className="page-title">Talos Settings</h1>
@@ -1435,14 +1352,55 @@ function SettingsPage() {
             <span className="meta-key">Core Version</span>
             <span className="meta-val">{info.coreVersion ?? info.version ?? '—'}</span>
           </div>
-          <div className="meta-row">
-            <span className="meta-key">Detected Java Runtimes</span>
-            <span className="meta-val tabular">{info.javaCount ?? info.javaRuntimes?.length ?? '—'}</span>
+          <div className="meta-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span className="meta-key">Detected Java Runtimes</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost mono tabular"
+                style={{ padding: '2px 6px' }}
+                onClick={() => void toggleJavaList()}
+              >
+                {info.javaCount ?? info.javaRuntimes?.length ?? javaRuntimes?.length ?? '—'} {javaOpen ? '▾' : '▸'}
+              </button>
+            </div>
+            {javaOpen && (
+              <div className="card" style={{ padding: '10px 12px' }}>
+                {javaLoading ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Scanning Java runtimes…</div>
+                ) : !javaRuntimes || javaRuntimes.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No Java runtimes detected.</div>
+                ) : (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {javaRuntimes.map((rt) => (
+                      <div key={rt.path} style={{ display: 'grid', gap: 2, paddingBottom: 6, borderBottom: '1px solid var(--border-hairline)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                          <span className="mono" style={{ color: 'var(--text-primary)' }}>Java {rt.version}</span>
+                          <span style={{ color: 'var(--text-muted)' }}>{rt.vendor}</span>
+                        </div>
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{rt.path}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           {info.dataDir && (
-            <div className="meta-row">
+            <div className="meta-row" style={{ alignItems: 'center' }}>
               <span className="meta-key">Data Directory</span>
-              <span className="meta-val">{info.dataDir}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <span className="meta-val">{info.dataDir}</span>
+                {canOpenFolder && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void openLocalFolder(info.dataDir!, isDesktop, baseUrl, client, toast)}
+                  >
+                    Open Folder
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1451,38 +1409,80 @@ function SettingsPage() {
       {config && (
         <div className="section-block">
           <h2 className="section-heading">LAN & Network</h2>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-            <div>
-              <div className="mono" style={{ fontSize: 12.5 }}>
-                LAN listener: {config.lanEnabled ? `ON (port ${config.lanPort})` : 'OFF (loopback only)'}
-              </div>
-              {config.restartRequired && (
-                <div style={{ fontSize: 11.5, color: 'var(--status-warn)', marginTop: 4 }}>
-                  Restart the Talos daemon for network listener changes to take effect.
-                </div>
-              )}
+          {config.restartRequired && (
+            <div style={{ fontSize: 11.5, color: 'var(--status-warn)', marginBottom: 12 }}>
+              Restart the Talos daemon for network listener changes to take effect.
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={async () => {
-                try {
-                  const next = !config.lanEnabled;
-                  const updated = await client.updateConfig({ lanEnabled: next });
-                  setConfig(updated);
-                  toast(
-                    updated.restartRequired
-                      ? `LAN listener ${next ? 'enabled' : 'disabled'} — restart daemon to apply`
-                      : `LAN listener ${next ? 'enabled' : 'disabled'}`,
-                    'success',
-                  );
-                } catch (err) {
-                  toast(`Failed to toggle LAN: ${err instanceof Error ? err.message : String(err)}`, 'error');
+          )}
+          <div style={{ display: 'grid', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 12.5 }}>LAN Listener</div>
+                <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  {config.lanEnabled ? `ON (0.0.0.0:${config.lanPort})` : 'OFF (127.0.0.1 loopback only)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn ${config.lanEnabled ? '' : 'btn-primary'}`}
+                onClick={() => void patchConfig({ lanEnabled: !config.lanEnabled }, `LAN listener ${!config.lanEnabled ? 'enabled' : 'disabled'}`)}
+              >
+                {config.lanEnabled ? 'Disable LAN' : 'Enable LAN'}
+              </button>
+            </div>
+
+            <form
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const parsed = Number(portDraft);
+                if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+                  toast('LAN port must be between 1 and 65535', 'error');
+                  return;
                 }
+                void patchConfig({ lanPort: parsed }, `Updated LAN port to ${parsed}`);
               }}
             >
-              {config.lanEnabled ? 'Disable LAN' : 'Enable LAN'}
-            </button>
+              <label className="field-label" style={{ margin: 0 }}>LAN Port</label>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  className="input mono tabular"
+                  style={{ width: 110 }}
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={portDraft}
+                  onChange={(e) => setPortDraft(e.target.value)}
+                />
+                <button type="submit" className="btn btn-sm" disabled={Number(portDraft) === config.lanPort}>
+                  Save Port
+                </button>
+              </div>
+            </form>
+
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, cursor: 'pointer' }}>
+              <span>
+                <span style={{ fontWeight: 600, fontSize: 12.5, display: 'block' }}>Serve Web UI</span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Host the Talos browser dashboard from this daemon.</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={config.serveWebUi}
+                onChange={(e) => void patchConfig({ serveWebUi: e.target.checked }, `Web UI serving ${e.target.checked ? 'enabled' : 'disabled'}`)}
+              />
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, cursor: 'pointer' }}>
+              <span>
+                <span style={{ fontWeight: 600, fontSize: 12.5, display: 'block' }}>UPnP Port Mapping</span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Attempt automatic router port forwarding when enabled.</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={config.upnpEnabled}
+                onChange={(e) => void patchConfig({ upnpEnabled: e.target.checked }, `UPnP ${e.target.checked ? 'enabled' : 'disabled'}`)}
+              />
+            </label>
           </div>
         </div>
       )}
@@ -1530,7 +1530,31 @@ function SettingsPage() {
                       </span>
                     </td>
                     <td className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>{d.id}</td>
-                    <td className="mono" style={{ fontSize: 11.5 }}>{d.role}</td>
+                    <td>
+                      <select
+                        className="select mono"
+                        style={{ maxWidth: 130, padding: '4px 8px', fontSize: 11.5 }}
+                        value={d.role}
+                        disabled={updatingRoleId === d.id}
+                        onChange={async (e) => {
+                          const nextRole = e.target.value as Role;
+                          setUpdatingRoleId(d.id);
+                          try {
+                            await client.updateDeviceRole(d.id, nextRole);
+                            setDevices((prev) => prev.map((item) => (item.id === d.id ? { ...item, role: nextRole } : item)));
+                            toast(`Updated "${d.name || d.id}" role to ${nextRole}`, 'success');
+                          } catch (err) {
+                            toast(`Failed to update role: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                          } finally {
+                            setUpdatingRoleId(null);
+                          }
+                        }}
+                      >
+                        <option value="admin">admin</option>
+                        <option value="moderator">moderator</option>
+                        <option value="player">player</option>
+                      </select>
+                    </td>
                     <td style={{ textAlign: 'right' }}>
                       <button type="button" className="btn btn-sm btn-danger" onClick={() => setRevokeTarget(d)}>
                         Revoke
@@ -1546,6 +1570,10 @@ function SettingsPage() {
 
       {!isDesktop && (
         <div className="section-block">
+          <h2 className="section-heading">Session</h2>
+          <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', margin: '0 0 12px' }}>
+            Sign this browser out and remove its stored pairing token.
+          </p>
           <button
             type="button"
             className="btn btn-danger"
@@ -1696,7 +1724,7 @@ export function App() {
             <Shell>
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
-                <Route path="/servers/new" element={<CreateServerPage />} />
+                <Route path="/servers/new" element={<CreateServerPanel />} />
                 <Route path="/servers/:id" element={<ServerWorkspace />} />
                 <Route path="/servers/:id/:tab" element={<ServerWorkspace />} />
                 <Route path="/settings" element={<SettingsPage />} />
