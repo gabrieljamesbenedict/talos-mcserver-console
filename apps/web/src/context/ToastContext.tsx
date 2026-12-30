@@ -16,7 +16,7 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 
 let nextId = 1;
 
-const ACCENT_BY_KIND: Record<ToastKind, string> = {
+const DOT_BY_KIND: Record<ToastKind, string> = {
   info: 'var(--accent)',
   success: 'var(--status-online)',
   warn: 'var(--status-warn)',
@@ -49,31 +49,41 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
-          maxWidth: 340,
+          maxWidth: 360,
           pointerEvents: 'none',
         }}
       >
         {items.map((item) => (
-          <div
+          <button
             key={item.id}
+            type="button"
             role="status"
             onClick={() => dismiss(item.id)}
+            title="Dismiss"
             style={{
               pointerEvents: 'auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              textAlign: 'left',
               background: 'var(--bg-elevated)',
               border: '1px solid var(--border-strong)',
-              borderLeft: `3px solid ${ACCENT_BY_KIND[item.kind]}`,
               borderRadius: 'var(--radius-sm)',
               padding: '9px 12px',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
+              fontFamily: 'var(--font-sans)',
+              fontSize: 12,
               color: 'var(--text-primary)',
-              boxShadow: '0 6px 20px rgba(0, 0, 0, 0.45)',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
               cursor: 'pointer',
             }}
           >
-            {item.message}
-          </div>
+            <span
+              className="status-dot"
+              style={{ background: DOT_BY_KIND[item.kind] }}
+              aria-hidden="true"
+            />
+            <span style={{ flex: 1 }}>{item.message}</span>
+          </button>
         ))}
       </div>
     </ToastContext.Provider>
