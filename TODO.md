@@ -93,6 +93,15 @@ Temporary backlog for bit-by-bit GUI refinements. Delete this file once items ar
 - [ ] *(Minor / low prio)* Fix `SIZE` column showing `—`:
   - **Root cause found:** `core/src/fileJail.ts` returns `sizeBytes` (and `modifiedAt`), while `packages/sdk/src/types.ts` (`FileEntry`) and `apps/web/src/components/FilesPanel.tsx` read `f.size` (and `updatedAt`). Align `FileEntry` and `FilesPanel.tsx` to `sizeBytes`.
 
+## Talos Settings (`/settings`)
+
+- [ ] **Fix `restartRequired` flag on `lanEnabled` toggle:** `PATCH /api/v1/system/config` in `core/src/index.ts` only sets `restartRequired: true` when `lanPort` changes — not when `lanEnabled` changes — even though the listener doesn't restart automatically. Set `restartRequired` when either `lanEnabled` or `lanPort` changes.
+- [ ] **Expose remaining network config fields:** Allow editing `lanPort`, `serveWebUi`, and `upnpEnabled` (already supported by `PATCH /api/v1/system/config`).
+- [ ] **Inline device role editing:** Wire `PATCH /api/v1/devices/:deviceId` so paired device roles (`admin` / `moderator` / `player`) can be changed inline in the Paired Devices table.
+- [ ] **Expandable Java Runtimes list:** Let the `Detected Java Runtimes` row expand to show each detected runtime's version, vendor, and path (reusing `GET /api/v1/system/java`).
+- [ ] **Add `Open Folder` button** next to `Data Directory` (matching server Settings; Desktop / localhost `core` only).
+- [ ] **Group `Disconnect / Unpair` under a `Session` section** instead of leaving it unlabelled at the bottom (Web only).
+
 ## Global UI / Theme Fixes
 
 - [ ] **Checkboxes match the app color scheme:** Replace default blue browser checkboxes with themed charcoal-bronze controls (`accent-color: var(--accent)` and/or custom styled checkbox) across the whole app (`packages/ui/src/styles/base.css`).
