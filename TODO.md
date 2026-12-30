@@ -29,3 +29,23 @@ Temporary backlog for bit-by-bit GUI refinements. Delete this file once items ar
 - [ ] **Desktop (Electron):** Replace instant-import `Choose Folder & Import` button with a `Browse…` button next to the path input using existing `window.talosDesktop.pickDirectory()`. Auto-fill Display Name from selected folder name before submitting.
 - [ ] **Web Browser:** Add a folder browser since browsers cannot expose absolute host paths via `<input webkitdirectory>`.
   - [ ] **Decision needed:** In-app **Host Folder Browser modal** via `GET /api/v1/system/directories?path=...` (works both locally and over LAN — recommended) vs. native OS File Explorer dialog triggered by `core` (localhost-only).
+
+## Server Dashboard (`/servers/:id/dashboard`)
+
+### Top Metric Strip
+- [ ] Remove the `PLAYERS` KPI cell from `.metric-strip` so the strip focuses strictly on process/resource metrics: `CPU`, `MEMORY`, `UPTIME`, `DISK` (and `TPS` slot later if parsed).
+- [ ] Add compact inline SVG sparklines (`24–32px` tall, thin stroke, no gridlines) inside `CPU` and `MEMORY` cells using the last 60s of `telemetry.tick` samples.
+- [ ] Wire `playersMax` in `core/src/telemetry.ts` to read `max-players` from `server.properties` instead of hardcoded `20`.
+
+### Left Column (`Recent Output`)
+- [ ] Make `Recent Output` taller so it uses the vertical space cleanly without competing stacked log boxes.
+- [ ] Attach a compact single-line quick command input (`> Run a command…`) directly beneath `Recent Output` (disabled when server is stopped).
+
+### Right Column (`Instance Details` + Tabbed `Players / Activity` Card)
+- [ ] Keep `Instance Details` anchored at the top-right (level with the metric strip).
+- [ ] Skip adding a `Maintenance` card (Backups & Schedules already have their own sidebar tabs).
+- [ ] Add a second flat hairline card directly below `Instance Details` with tabs styled using the existing Console filter button pattern (`btn btn-sm` + `btn-primary` active over a hairline divider):
+  - **`PLAYERS 0/20`** tab: live online player list in monospace with subtle hover actions (e.g., `Kick`, `OP`); keeping the `0/20` count on the tab keeps it visible even when viewing Activity. Empty state: muted single line (`No players online.`).
+  - **`ACTIVITY`** tab: World Activity feed parsed from server logs (joins, leaves, deaths, kills, advancements) with a fixed-width `time` + monochrome/semantic glyph (`+`, `-`, `!`, `*`) and hanging indent so long messages wrap cleanly in the narrow right rail.
+  - Cap card height with clean internal scrolling so both columns stay balanced.
+
