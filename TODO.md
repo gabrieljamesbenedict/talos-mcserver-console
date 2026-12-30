@@ -73,6 +73,22 @@ Temporary backlog for bit-by-bit GUI refinements. Delete this file once items ar
   - Support sequential execution with an optional `wait` / delay step, awaiting each step before starting the next, and aborting/logging clearly to `audit_log` if a step fails (e.g., don't restart if backup fails unless configured to continue).
   - Build a clean step-list editor in the UI (`+ Add Step`, move up/down or reorder, remove step, inline duration/command/label fields).
 
+## Settings (`/servers/:id/settings`)
+
+- [ ] **Add `Open Folder` button** next to `Server Directory` to open the host's default file explorer on the server's directory (note: works directly in Electron Desktop / localhost `core`; hide or disable for remote LAN clients).
+- [ ] **Use structured inputs for enum/fixed-value `server.properties` fields** (dropdown or horizontal radio/segmented group instead of free-form text input). Research and confirm exact values per MC version, starting with:
+  - `difficulty`: `peaceful` | `easy` | `normal` | `hard`
+  - `gamemode`: `survival` | `creative` | `adventure` | `spectator`
+  - `level-type`: `minecraft:normal` | `minecraft:flat` | `minecraft:large_biomes` | `minecraft:amplified` | `minecraft:single_biome_surface`
+  - `op-permission-level`: `1` | `2` | `3` | `4`
+  - `function-permission-level`: `1` | `2` | `3` | `4`
+  - `region-file-compression`: `deflate` | `lz4` | `none`
+
+## Global UI / Theme Fixes
+
+- [ ] **Checkboxes match the app color scheme:** Replace default blue browser checkboxes with themed charcoal-bronze controls (`accent-color: var(--accent)` and/or custom styled checkbox) across the whole app (`packages/ui/src/styles/base.css`).
+- [ ] **Seamless dark scrollbars:** Style scrollbars globally in `packages/ui/src/styles/base.css` (`scrollbar-color` / `scrollbar-width` for Firefox + `::-webkit-scrollbar*` for Chromium/Electron) to blend with `--bg-base`, `--border-hairline`, and muted bronze hover states.
+
 ## Bugs to Investigate
 
 ### Players Page (`/servers/:id/players`)
