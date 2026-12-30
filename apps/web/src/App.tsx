@@ -338,7 +338,6 @@ function ServerWorkspace() {
   const { client, wsClient } = useTalos();
   const { toast } = useToast();
   const [server, setServer] = useState<ServerDetail | null>(null);
-  const [deleteFiles, setDeleteFiles] = useState(false);
   const validTabs = ['dashboard', 'console', 'players', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
   type TabName = (typeof validTabs)[number];
   const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
@@ -737,25 +736,37 @@ function ServerWorkspace() {
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 13, color: 'var(--status-danger-text)', marginBottom: 8 }}>
               DANGER ZONE
             </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 12, color: 'var(--text-secondary)' }}>
-              <input type="checkbox" checked={deleteFiles} onChange={(e) => setDeleteFiles(e.target.checked)} />
-              Also delete server files on disk
-            </label>
-            <button
-              className="btn btn-danger"
-              onClick={async () => {
-                if (!window.confirm(`Delete "${server.name}"${deleteFiles ? ' AND all its files on disk' : ''}?`)) return;
-                try {
-                  await client.deleteServer(id, deleteFiles);
-                  toast(`Deleted "${server.name}"`, 'success');
-                  navigate('/');
-                } catch (err) {
-                  toast(`Delete server failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-                }
-              }}
-            >
-              Delete Server
-            </button>
+            {(() => {
+              const isManaged = /[\\/](?:Talos-Console|\.talos-console)[\\/]servers[\\/]/i.test(server.directory);
+              const label = isManaged ? 'Delete Server' : 'Remove Server';
+              const confirmMsg = isManaged
+                ? `Delete "${server.name}" and all its files on disk?`
+                : `Remove "${server.name}" from Talos? Your files on disk will not be deleted.`;
+              return (
+                <>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12 }}>
+                    {isManaged
+                      ? 'This will permanently delete this server and all of its files on disk.'
+                      : 'This will remove this imported server from Talos without deleting its files on disk.'}
+                  </div>
+                  <button
+                    className="btn btn-danger"
+                    onClick={async () => {
+                      if (!window.confirm(confirmMsg)) return;
+                      try {
+                        await client.deleteServer(id, isManaged);
+                        toast(`${isManaged ? 'Deleted' : 'Removed'} "${server.name}"`, 'success');
+                        navigate('/');
+                      } catch (err) {
+                        toast(`${label} failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
