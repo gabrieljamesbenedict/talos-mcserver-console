@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { PlayerEventPayload, PlayerLists, ServerStatePayload } from '@talos/sdk';
 import { useTalos } from '../context/TalosContext';
 import { useToast } from '../context/ToastContext';
+import { PromptDialog } from './DialogModal';
 
 type ListTab = 'online' | 'whitelist' | 'ops' | 'banned-players' | 'banned-ips';
 
@@ -9,11 +10,13 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
   const { client, wsClient } = useTalos();
   const { toast } = useToast();
   const [lists, setLists] = useState<PlayerLists>({});
-  const [activeTab, setActiveTab] = useState<ListTab>('whitelist');
+  const [activeTab, setActiveTab] = useState<ListTab>('online');
   const [inputValue, setInputValue] = useState('');
   const [reason, setReason] = useState('');
   const [opLevel, setOpLevel] = useState(4);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [kickTarget, setKickTarget] = useState<string | null>(null);
 
   const load = async () => {
     try {
@@ -63,7 +66,8 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputValue.trim();
-    if (!trimmed) return;
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
     try {
       if (activeTab === 'whitelist') {
         await client.addPlayer(serverId, 'whitelist', { name: trimmed });
@@ -83,6 +87,8 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
       await load();
     } catch (err) {
       toast(`Action failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -96,11 +102,12 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
     }
   };
 
-  const handleKick = async (name: string) => {
-    const kickReason = window.prompt(`Kick "${name}"? Optional reason:`, '') ?? undefined;
-    if (kickReason === null) return;
+  const confirmKick = async (kickReason: string) => {
+    if (!kickTarget) return;
+    const name = kickTarget;
     try {
       await client.kickPlayer(serverId, name, kickReason || undefined);
+      setKickTarget(null);
       toast(`Kicked ${name}`, 'success');
       await load();
     } catch (err) {
@@ -117,24 +124,26 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
   ];
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+    <div>
+      <div className="toolbar-row">
         {tabs.map((t) => (
           <button
             key={t.id}
-            className={`btn ${activeTab === t.id ? 'btn-primary' : ''}`}
+            type="button"
+            className={`btn btn-sm ${activeTab === t.id ? 'btn-primary' : ''}`}
             onClick={() => setActiveTab(t.id)}
           >
-            {t.label} ({t.count})
+            <span>{t.label}</span>
+            <span className="mono tabular" style={{ opacity: 0.75 }}>{t.count}</span>
           </button>
         ))}
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void load()}>
+        <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto' }} onClick={() => void load()}>
           Refresh
         </button>
       </div>
 
       {activeTab !== 'online' && (
-        <form className="card" onSubmit={handleAdd} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <form onSubmit={handleAdd} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
           <input
             className="input"
             style={{ flex: 1, minWidth: 180 }}
@@ -142,17 +151,19 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
             onChange={(e) => setInputValue(e.target.value)}
             placeholder={activeTab === 'banned-ips' ? 'IP address (e.g. 192.168.1.50)' : 'Player username'}
             required
+            disabled={submitting}
           />
           {activeTab === 'ops' && (
             <input
-              className="input"
+              className="input tabular"
               type="number"
               min={1}
               max={4}
-              style={{ width: 90 }}
+              style={{ width: 84 }}
               value={opLevel}
               onChange={(e) => setOpLevel(Number(e.target.value))}
               title="Operator permission level (1-4)"
+              disabled={submitting}
             />
           )}
           {(activeTab === 'banned-players' || activeTab === 'banned-ips') && (
@@ -162,111 +173,121 @@ export function PlayersPanel({ serverId }: { serverId: string }) {
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Reason (optional)"
+              disabled={submitting}
             />
           )}
-          <button className="btn btn-primary" type="submit">
-            {activeTab === 'banned-players' || activeTab === 'banned-ips' ? 'Ban' : '+ Add'}
+          <button className="btn btn-primary" type="submit" disabled={submitting}>
+            {submitting ? 'Saving…' : activeTab === 'banned-players' || activeTab === 'banned-ips' ? 'Ban' : '+ Add'}
           </button>
         </form>
       )}
 
-      <div className="card">
-        {loading ? (
-          <div style={{ color: 'var(--text-muted)' }}>Loading player lists…</div>
-        ) : activeTab === 'online' ? (
-          (lists.online?.length ?? 0) === 0 ? (
-            <div style={{ color: 'var(--text-muted)' }}>No players currently online.</div>
-          ) : (
-            <table className="table">
-              <thead><tr><th>Player</th><th>Actions</th></tr></thead>
-              <tbody>
-                {lists.online!.map((name) => (
-                  <tr key={name}>
-                    <td>{name}</td>
-                    <td>
-                      <button className="btn btn-danger" onClick={() => void handleKick(name)}>Kick</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )
-        ) : activeTab === 'whitelist' ? (
-          (lists.whitelist?.length ?? 0) === 0 ? (
-            <div style={{ color: 'var(--text-muted)' }}>Whitelist is empty.</div>
-          ) : (
-            <table className="table">
-              <thead><tr><th>Player</th><th>UUID</th><th>Actions</th></tr></thead>
-              <tbody>
-                {lists.whitelist!.map((p) => (
-                  <tr key={p.name}>
-                    <td>{p.name}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{p.uuid ?? '—'}</td>
-                    <td>
-                      <button className="btn btn-danger" onClick={() => void handleRemove('whitelist', p.name)}>Remove</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )
-        ) : activeTab === 'ops' ? (
-          (lists.ops?.length ?? 0) === 0 ? (
-            <div style={{ color: 'var(--text-muted)' }}>No operators configured.</div>
-          ) : (
-            <table className="table">
-              <thead><tr><th>Player</th><th>Level</th><th>Actions</th></tr></thead>
-              <tbody>
-                {lists.ops!.map((p) => (
-                  <tr key={p.name}>
-                    <td>{p.name}</td>
-                    <td>{p.level ?? 4}</td>
-                    <td>
-                      <button className="btn btn-danger" onClick={() => void handleRemove('ops', p.name)}>Deop</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )
-        ) : activeTab === 'banned-players' ? (
-          (lists.bannedPlayers?.length ?? 0) === 0 ? (
-            <div style={{ color: 'var(--text-muted)' }}>No banned players.</div>
-          ) : (
-            <table className="table">
-              <thead><tr><th>Player</th><th>Reason</th><th>Actions</th></tr></thead>
-              <tbody>
-                {lists.bannedPlayers!.map((p) => (
-                  <tr key={p.name}>
-                    <td>{p.name}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{p.reason ?? '—'}</td>
-                    <td>
-                      <button className="btn" onClick={() => void handleRemove('banned-players', p.name)}>Unban</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )
-        ) : (lists.bannedIps?.length ?? 0) === 0 ? (
-          <div style={{ color: 'var(--text-muted)' }}>No banned IPs.</div>
+      {loading ? (
+        <div className="empty-state">Loading player lists…</div>
+      ) : activeTab === 'online' ? (
+        (lists.online?.length ?? 0) === 0 ? (
+          <div className="empty-state">No players currently online.</div>
         ) : (
           <table className="table">
-            <thead><tr><th>IP</th><th>Reason</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Player</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
-              {lists.bannedIps!.map((p) => (
-                <tr key={p.ip}>
-                  <td>{p.ip}</td>
-                  <td style={{ color: 'var(--text-muted)' }}>{p.reason ?? '—'}</td>
-                  <td>
-                    <button className="btn" onClick={() => void handleRemove('banned-ips', p.ip)}>Unban</button>
+              {lists.online!.map((name) => (
+                <tr key={name}>
+                  <td className="mono">{name}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button type="button" className="btn btn-danger btn-sm" onClick={() => setKickTarget(name)}>Kick</button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        )}
-      </div>
+        )
+      ) : activeTab === 'whitelist' ? (
+        (lists.whitelist?.length ?? 0) === 0 ? (
+          <div className="empty-state">Whitelist is empty.</div>
+        ) : (
+          <table className="table">
+            <thead><tr><th>Player</th><th>UUID</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <tbody>
+              {lists.whitelist!.map((p) => (
+                <tr key={p.name}>
+                  <td className="mono">{p.name}</td>
+                  <td className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>{p.uuid ?? '—'}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button type="button" className="btn btn-danger btn-sm" onClick={() => void handleRemove('whitelist', p.name)}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )
+      ) : activeTab === 'ops' ? (
+        (lists.ops?.length ?? 0) === 0 ? (
+          <div className="empty-state">No operators configured.</div>
+        ) : (
+          <table className="table">
+            <thead><tr><th>Player</th><th>Level</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <tbody>
+              {lists.ops!.map((p) => (
+                <tr key={p.name}>
+                  <td className="mono">{p.name}</td>
+                  <td className="mono tabular">{p.level ?? 4}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button type="button" className="btn btn-danger btn-sm" onClick={() => void handleRemove('ops', p.name)}>Deop</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )
+      ) : activeTab === 'banned-players' ? (
+        (lists.bannedPlayers?.length ?? 0) === 0 ? (
+          <div className="empty-state">No banned players.</div>
+        ) : (
+          <table className="table">
+            <thead><tr><th>Player</th><th>Reason</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <tbody>
+              {lists.bannedPlayers!.map((p) => (
+                <tr key={p.name}>
+                  <td className="mono">{p.name}</td>
+                  <td style={{ color: 'var(--text-muted)' }}>{p.reason ?? '—'}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button type="button" className="btn btn-sm" onClick={() => void handleRemove('banned-players', p.name)}>Unban</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )
+      ) : (lists.bannedIps?.length ?? 0) === 0 ? (
+        <div className="empty-state">No banned IPs.</div>
+      ) : (
+        <table className="table">
+          <thead><tr><th>IP Address</th><th>Reason</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+          <tbody>
+            {lists.bannedIps!.map((p) => (
+              <tr key={p.ip}>
+                <td className="mono tabular">{p.ip}</td>
+                <td style={{ color: 'var(--text-muted)' }}>{p.reason ?? '—'}</td>
+                <td style={{ textAlign: 'right' }}>
+                  <button type="button" className="btn btn-sm" onClick={() => void handleRemove('banned-ips', p.ip)}>Unban</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <PromptDialog
+        open={Boolean(kickTarget)}
+        title={`Kick ${kickTarget ?? ''}?`}
+        message="Optional kick reason shown to the player:"
+        placeholder="Reason (optional)"
+        confirmLabel="Kick Player"
+        danger
+        onConfirm={confirmKick}
+        onCancel={() => setKickTarget(null)}
+      />
     </div>
   );
 }
