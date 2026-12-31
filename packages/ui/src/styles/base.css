@@ -78,8 +78,7 @@ textarea {
   font-weight: 700;
   font-size: 14px;
   line-height: 1;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
   color: var(--accent);
   flex-shrink: 0;
 }
