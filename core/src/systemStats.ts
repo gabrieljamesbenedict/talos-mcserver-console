@@ -19,21 +19,26 @@ export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number 
     let cpuTimeSec = 0;
 
     if (process.platform === 'win32') {
+      // Walk the full process tree so Oracle's `javapath\java.exe` launcher shim
+      // (which reports ~2 MB and 0% CPU) includes the real child JVM process.
+      const psScript = [
+        `$all = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId`,
+        `$ids = [System.Collections.Generic.HashSet[int]]::new()`,
+        `$queue = [System.Collections.Generic.Queue[int]]::new()`,
+        `[void]$ids.Add(${pid}); $queue.Enqueue(${pid})`,
+        `while ($queue.Count -gt 0) { $cur = $queue.Dequeue(); foreach ($row in $all) { if ($row.ParentProcessId -eq $cur -and $ids.Add([int]$row.ProcessId)) { $queue.Enqueue([int]$row.ProcessId) } } }`,
+        `$mem = 0; $cpu = 0.0; $found = 0`,
+        `foreach ($id in $ids) { $gp = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($gp) { $found++; $m = if ($gp.PrivateMemorySize64 -gt 0) { $gp.PrivateMemorySize64 } else { $gp.WorkingSet64 }; $mem += [int64]$m; $cpu += $gp.TotalProcessorTime.TotalSeconds } }`,
+        `if ($found -eq 0) { exit 1 }`,
+        `"$mem,$cpu"`,
+      ].join('; ');
       const { stdout } = await execFileAsync(
         'powershell.exe',
-        [
-          '-NoLogo',
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `$p = Get-Process -Id ${pid} -ErrorAction Stop; "$($p.PrivateMemorySize64),$($p.WorkingSet64),$($p.TotalProcessorTime.TotalSeconds)"`,
-        ],
-        { timeout: 4000 },
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psScript],
+        { timeout: 5000 },
       );
-      const [privStr, wsStr, cpuStr] = stdout.trim().split(',');
-      const privBytes = Number(privStr);
-      const wsBytes = Number(wsStr);
-      rssBytes = Number.isFinite(privBytes) && privBytes > 0 ? privBytes : wsBytes;
+      const [memStr, cpuStr] = stdout.trim().split(',');
+      rssBytes = Number(memStr);
       cpuTimeSec = Number(cpuStr);
     } else if (process.platform === 'linux') {
       const status = await fs.promises.readFile(`/proc/${pid}/status`, 'utf8');
