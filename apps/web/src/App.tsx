@@ -607,9 +607,12 @@ function ServerWorkspace() {
   const [hostInfo, setHostInfo] = useState<TelemetryHostInfo | null>(null);
   const [serverPid, setServerPid] = useState<number | null>(null);
   const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown | null>(null);
-  const validTabs = ['dashboard', 'console', 'players', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
-  type TabName = (typeof validTabs)[number];
-  const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
+  const modsUiEnabled = import.meta.env.DEV;
+  const validTabs = modsUiEnabled
+    ? (['dashboard', 'console', 'players', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const)
+    : (['dashboard', 'console', 'players', 'resources', 'files', 'backups', 'schedules', 'settings'] as const);
+  type TabName = 'dashboard' | 'console' | 'players' | 'resources' | 'mods' | 'files' | 'backups' | 'schedules' | 'settings';
+  const tab: TabName = (validTabs as readonly string[]).includes(rawTab ?? 'dashboard')
     ? ((rawTab ?? 'dashboard') as TabName)
     : 'dashboard';
 
@@ -774,7 +777,7 @@ function ServerWorkspace() {
   useEffect(() => {
     if (!id) return;
     if (tab === 'backups') void client.listBackups(id).then((r) => setBackups(r.backups ?? []));
-    if (tab === 'mods') void client.listInstalledMods(id).then((r) => setMods(r.mods ?? []));
+    if (modsUiEnabled && tab === 'mods') void client.listInstalledMods(id).then((r) => setMods(r.mods ?? []));
     if (tab === 'schedules') void client.listSchedules(id).then((r) => setSchedules(r.schedules ?? []));
   }, [id, tab, client]);
 
@@ -1021,7 +1024,7 @@ function ServerWorkspace() {
 
       {tab === 'players' && <PlayersPanel serverId={id} />}
 
-      {tab === 'mods' && (
+      {modsUiEnabled && tab === 'mods' && (
         <div>
           <form onSubmit={handleSearchModrinth} className="toolbar-row">
             <input
@@ -1703,8 +1706,9 @@ function Shell({ children }: { children: React.ReactNode }) {
   const matchServer = location.pathname.match(/^\/servers\/([^/]+)/);
   const currentServerId = matchServer && matchServer[1] !== 'new' ? matchServer[1] : servers[0]?.id;
   const currentServer = servers.find((s) => s.id === currentServerId);
-  const contentLabel =
-    currentServer?.loader === 'paper'
+  const contentLabel = !import.meta.env.DEV
+    ? null
+    : currentServer?.loader === 'paper'
       ? 'Plugins'
       : ['fabric', 'forge', 'neoforge'].includes(currentServer?.loader ?? '')
         ? 'Mods'
