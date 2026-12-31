@@ -24,6 +24,7 @@ import { useTalos } from './context/TalosContext';
 import { useServers } from './context/ServersContext';
 import { useToast } from './context/ToastContext';
 import { PlayersPanel } from './components/PlayersPanel';
+import { WorldPanel } from './components/WorldPanel';
 import { FilesPanel } from './components/FilesPanel';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ConfirmDialog } from './components/DialogModal';
@@ -609,9 +610,9 @@ function ServerWorkspace() {
   const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown | null>(null);
   const modsUiEnabled = import.meta.env.DEV;
   const validTabs = modsUiEnabled
-    ? (['dashboard', 'console', 'players', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const)
-    : (['dashboard', 'console', 'players', 'resources', 'files', 'backups', 'schedules', 'settings'] as const);
-  type TabName = 'dashboard' | 'console' | 'players' | 'resources' | 'mods' | 'files' | 'backups' | 'schedules' | 'settings';
+    ? (['dashboard', 'console', 'players', 'world', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const)
+    : (['dashboard', 'console', 'players', 'world', 'resources', 'files', 'backups', 'schedules', 'settings'] as const);
+  type TabName = 'dashboard' | 'console' | 'players' | 'world' | 'resources' | 'mods' | 'files' | 'backups' | 'schedules' | 'settings';
   const tab: TabName = (validTabs as readonly string[]).includes(rawTab ?? 'dashboard')
     ? ((rawTab ?? 'dashboard') as TabName)
     : 'dashboard';
@@ -1023,6 +1024,10 @@ function ServerWorkspace() {
       )}
 
       {tab === 'players' && <PlayersPanel serverId={id} />}
+
+      {tab === 'world' && (
+        <WorldPanel serverId={id} serverState={server.state} serverDirectory={server.directory} />
+      )}
 
       {modsUiEnabled && tab === 'mods' && (
         <div>
@@ -1779,6 +1784,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               <Link className={isActive(`/servers/${currentServerId}/resources`)} to={`/servers/${currentServerId}/resources`}>Resources</Link>
               <Link className={isActive(`/servers/${currentServerId}/console`)} to={`/servers/${currentServerId}/console`}>Console</Link>
               <Link className={isActive(`/servers/${currentServerId}/players`)} to={`/servers/${currentServerId}/players`}>Players</Link>
+              <Link className={isActive(`/servers/${currentServerId}/world`)} to={`/servers/${currentServerId}/world`}>World</Link>
               {contentLabel && (
                 <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>{contentLabel}</Link>
               )}
