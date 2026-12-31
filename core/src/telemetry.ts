@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProcessManager, ServerRow } from './processManager.js';
 import { readServerProperties } from './properties.js';
-import { getCachedDiskMb, getProcessStats } from './systemStats.js';
+import { getCachedDiskMb, getCachedProcessGpuPercent, getProcessStats } from './systemStats.js';
 import type { Role, WsHub } from './wsHub.js';
 
 const MAX_PLAYERS_CACHE_MS = 10_000;
@@ -42,7 +42,10 @@ export function startTelemetrySampler(
 
         for (const row of rows) {
           const pid = pm.getPid(row.id);
-          const procStats = pid ? await getProcessStats(pid) : { ramUsedMb: null, cpuPercent: null };
+          const procStats = pid
+            ? await getProcessStats(pid)
+            : { ramUsedMb: null, cpuPercent: null, treePids: [] as number[] };
+          const gpuPercent = pid ? getCachedProcessGpuPercent(pid, procStats.treePids) : null;
           const diskMb = await getCachedDiskMb(row.directory);
           const playersOnline = pm.getPlayersOnline(row.id).length;
           const playersMax = getCachedMaxPlayers(row.directory);
@@ -52,6 +55,7 @@ export function startTelemetrySampler(
             cpuPercent: procStats.cpuPercent,
             ramUsedMb: procStats.ramUsedMb,
             ramMaxMb: row.ram_max_mb,
+            gpuPercent,
             diskMb,
             uptimeSec,
             playersOnline,
@@ -66,6 +70,7 @@ export function startTelemetrySampler(
                 cpuPercent: null,
                 ramUsedMb: null,
                 ramMaxMb: null,
+                gpuPercent: null,
                 diskMb: null,
                 uptimeSec: null,
                 playersOnline: p.playersOnline,

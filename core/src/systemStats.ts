@@ -13,6 +13,8 @@ interface CpuSample {
 
 const prevCpuSamples = new Map<number, CpuSample>();
 const diskCache = new Map<string, { diskMb: number; expiresAt: number }>();
+const gpuCache = new Map<number, { gpuPercent: number | null; expiresAt: number }>();
+const gpuInFlight = new Set<number>();
 
 export function normalizeCpuPercent(
   deltaCpuSec: number,
@@ -27,10 +29,15 @@ export function normalizeCpuPercent(
   return Math.min(100, Math.max(0, Math.round(raw * 10) / 10));
 }
 
-export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number | null; cpuPercent: number | null }> {
+export async function getProcessStats(pid: number): Promise<{
+  ramUsedMb: number | null;
+  cpuPercent: number | null;
+  treePids: number[];
+}> {
   try {
     let rssBytes = 0;
     let cpuTimeSec = 0;
+    let treePids: number[] = [pid];
 
     if (process.platform === 'win32') {
       // Walk the full process tree so Oracle's `javapath\java.exe` launcher shim
@@ -44,16 +51,20 @@ export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number 
         `$mem = 0; $cpu = 0.0; $found = 0`,
         `foreach ($id in $ids) { $gp = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($gp) { $found++; $m = if ($gp.PrivateMemorySize64 -gt 0) { $gp.PrivateMemorySize64 } else { $gp.WorkingSet64 }; $mem += [int64]$m; $cpu += $gp.TotalProcessorTime.TotalSeconds } }`,
         `if ($found -eq 0) { exit 1 }`,
-        `"$mem,$cpu"`,
+        `"$mem,$cpu,$($ids -join '|')"`,
       ].join('; ');
       const { stdout } = await execFileAsync(
         'powershell.exe',
         ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psScript],
         { timeout: 5000 },
       );
-      const [memStr, cpuStr] = stdout.trim().split(',');
+      const [memStr, cpuStr, pidsStr] = stdout.trim().split(',');
       rssBytes = Number(memStr);
       cpuTimeSec = Number(cpuStr);
+      if (pidsStr) {
+        const parsed = pidsStr.split('|').map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0);
+        if (parsed.length > 0) treePids = parsed;
+      }
     } else if (process.platform === 'linux') {
       const status = await fs.promises.readFile(`/proc/${pid}/status`, 'utf8');
       const rssMatch = status.match(/VmRSS:\s+(\d+)\s+kB/);
@@ -74,6 +85,7 @@ export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number 
       return {
         ramUsedMb: rssKb ? Math.round(Number(rssKb) / 1024) : null,
         cpuPercent: normalized,
+        treePids,
       };
     }
 
@@ -91,11 +103,49 @@ export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number 
     return {
       ramUsedMb: Number.isFinite(rssBytes) && rssBytes > 0 ? Math.round(rssBytes / 1024 / 1024) : null,
       cpuPercent,
+      treePids,
     };
   } catch {
     prevCpuSamples.delete(pid);
-    return { ramUsedMb: null, cpuPercent: null };
+    return { ramUsedMb: null, cpuPercent: null, treePids: [pid] };
   }
+}
+
+export function getCachedProcessGpuPercent(pid: number, treePids: number[], ttlMs = 5_000): number | null {
+  if (process.platform !== 'win32') return null;
+  const now = Date.now();
+  const cached = gpuCache.get(pid);
+  if (cached && cached.expiresAt > now) {
+    return cached.gpuPercent;
+  }
+  if (!gpuInFlight.has(pid)) {
+    gpuInFlight.add(pid);
+    const validPids = treePids.filter((n) => Number.isInteger(n) && n > 0);
+    const whereClause = validPids.map((n) => `Name LIKE '%pid_${n}_%'`).join(' OR ');
+    const psScript = whereClause
+      ? `$sum = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter "${whereClause}" -ErrorAction SilentlyContinue | Measure-Object -Property UtilizationPercentage -Sum).Sum; if ($null -eq $sum) { '0' } else { "$sum" }`
+      : `'0'`;
+
+    void execFileAsync(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psScript],
+      { timeout: 6000 },
+    )
+      .then(({ stdout }) => {
+        const val = Number(stdout.trim());
+        const gpuPercent = Number.isFinite(val)
+          ? Math.min(100, Math.max(0, Math.round(val * 10) / 10))
+          : null;
+        gpuCache.set(pid, { gpuPercent, expiresAt: Date.now() + ttlMs });
+      })
+      .catch(() => {
+        gpuCache.set(pid, { gpuPercent: null, expiresAt: Date.now() + ttlMs });
+      })
+      .finally(() => {
+        gpuInFlight.delete(pid);
+      });
+  }
+  return cached ? cached.gpuPercent : null;
 }
 
 async function computeDirSizeBytes(dir: string): Promise<number> {
