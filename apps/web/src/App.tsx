@@ -1730,7 +1730,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               <polygon points="10.5,2 21.5,2 30,10.5 30,21.5 21.5,30 10.5,30 2,21.5 2,10.5" fill="var(--accent)" />
               <path d="M8.5 10h15v4H18v10.5h-4V14H8.5z" fill="var(--bg-base, #141210)" />
             </svg>
-            <span style={{ display: 'block', lineHeight: 1, marginTop: 1 }}>TALOS</span>
+            <span style={{ display: 'block', lineHeight: 1, marginTop: 1, whiteSpace: 'nowrap' }}>Talos Console</span>
           </span>
           <button
             type="button"
