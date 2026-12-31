@@ -15,7 +15,9 @@ import type {
   ServerDetail,
   ServerInstallPayload,
   ServerStatePayload,
+  StorageBreakdown,
   SupportedLoader,
+  TelemetryHostInfo,
   TelemetryPayload,
 } from '@talos/sdk';
 import { useTalos } from './context/TalosContext';
@@ -602,6 +604,9 @@ function ServerWorkspace() {
     ram: number[];
     gpu: number[];
   }>({ cpu: [], ram: [], gpu: [] });
+  const [hostInfo, setHostInfo] = useState<TelemetryHostInfo | null>(null);
+  const [serverPid, setServerPid] = useState<number | null>(null);
+  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown | null>(null);
   const validTabs = ['dashboard', 'console', 'players', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
   type TabName = (typeof validTabs)[number];
   const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
@@ -645,12 +650,40 @@ function ServerWorkspace() {
     updateServerState(s.id, s.state);
     const l = await client.getLogs(id, 200);
     setLogs((l.lines ?? []).map(toLineText));
+    try {
+      const snap = await client.getTelemetry(id);
+      setHostInfo(snap.host ?? null);
+      setServerPid(snap.pid ?? null);
+      setStorageBreakdown(snap.storage ?? null);
+      if (snap.latest) setTelemetry(snap.latest);
+      if (Array.isArray(snap.history) && snap.history.length > 0) {
+        setTelemetryHistory({
+          cpu: snap.history
+            .map((h) => h.cpuPercent)
+            .filter((v): v is number => v != null && Number.isFinite(v))
+            .slice(-120),
+          ram: snap.history
+            .map((h) => h.ramUsedMb)
+            .filter((v): v is number => v != null && Number.isFinite(v))
+            .slice(-120),
+          gpu: snap.history
+            .map((h) => h.gpuPercent)
+            .filter((v): v is number => v != null && Number.isFinite(v))
+            .slice(-120),
+        });
+      }
+    } catch {
+      // Telemetry snapshot is optional while booting
+    }
   };
 
   useEffect(() => {
     setServer(null);
     setTelemetry(null);
     setTelemetryHistory({ cpu: [], ram: [], gpu: [] });
+    setHostInfo(null);
+    setServerPid(null);
+    setStorageBreakdown(null);
     setLogs([]);
     setBackups([]);
     setMods([]);
@@ -679,6 +712,9 @@ function ServerWorkspace() {
         const payload = msg.payload as TelemetryPayload | undefined;
         if (payload) {
           setTelemetry(payload);
+          if (payload.host) setHostInfo(payload.host);
+          if (payload.pid !== undefined) setServerPid(payload.pid ?? null);
+          if (payload.storage) setStorageBreakdown(payload.storage);
           setTelemetryHistory((prev) => ({
             cpu:
               payload.cpuPercent != null && Number.isFinite(payload.cpuPercent)
@@ -897,6 +933,9 @@ function ServerWorkspace() {
           server={server}
           telemetry={telemetry}
           history={telemetryHistory}
+          host={hostInfo}
+          pid={serverPid}
+          storage={storageBreakdown}
           onOpenFiles={() => navigate(`/servers/${id}/files`)}
         />
       )}
