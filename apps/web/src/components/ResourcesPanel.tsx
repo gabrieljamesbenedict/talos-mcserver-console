@@ -132,10 +132,12 @@ function AreaChart({
 export function ResourcesPanel({ server, telemetry, onOpenFiles }: ResourcesPanelProps) {
   const [cpuSamples, setCpuSamples] = useState<number[]>([]);
   const [ramSamples, setRamSamples] = useState<number[]>([]);
+  const [gpuSamples, setGpuSamples] = useState<number[]>([]);
 
   useEffect(() => {
     setCpuSamples([]);
     setRamSamples([]);
+    setGpuSamples([]);
   }, [server.id]);
 
   useEffect(() => {
@@ -148,59 +150,34 @@ export function ResourcesPanel({ server, telemetry, onOpenFiles }: ResourcesPane
       const val = telemetry.ramUsedMb;
       setRamSamples((prev) => [...prev.slice(-(MAX_SAMPLES - 1)), val]);
     }
+    if (telemetry.gpuPercent != null && Number.isFinite(telemetry.gpuPercent)) {
+      const val = telemetry.gpuPercent;
+      setGpuSamples((prev) => [...prev.slice(-(MAX_SAMPLES - 1)), val]);
+    }
   }, [telemetry]);
 
   const ramMax = telemetry?.ramMaxMb ?? server.ramMaxMb ?? 0;
   const cpuStats = statsOf(cpuSamples);
   const ramStats = statsOf(ramSamples);
-  const isRunning = server.state === 'running';
+  const gpuStats = statsOf(gpuSamples);
   const isManaged = /[\\/](?:Talos-Console|\.talos-console)[\\/]servers[\\/]/i.test(server.directory);
   const ramCeiling = ramMax > 0 ? ramMax : Math.max(ramStats.peak ?? 0, 1) * 1.25;
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      <div className="metric-strip metric-strip-4">
-        <div className="metric-cell">
-          <div className="metric-label">CPU</div>
-          <div className="metric-value">
-            {telemetry?.cpuPercent != null ? `${telemetry.cpuPercent.toFixed(1)}%` : '—'}
-          </div>
-          <div className="metric-sub">
-            {cpuStats.peak != null ? `peak ${cpuStats.peak.toFixed(1)}%` : 'no samples'}
-          </div>
-        </div>
-        <div className="metric-cell">
-          <div className="metric-label">Memory</div>
-          <div className="metric-value">
-            {telemetry?.ramUsedMb != null ? `${Math.round(telemetry.ramUsedMb)} MB` : '—'}
-            {ramMax > 0 && <span className="metric-value-denom"> / {ramMax} MB</span>}
-          </div>
-          <div className="metric-sub">
-            {ramStats.peak != null ? `peak ${Math.round(ramStats.peak)} MB` : 'no samples'}
-          </div>
-        </div>
-        <div className="metric-cell">
-          <div className="metric-label">Disk</div>
-          <div className="metric-value">
-            {telemetry?.diskMb != null ? `${telemetry.diskMb.toFixed(1)} MB` : '—'}
-          </div>
-          <div className="metric-sub">{isManaged ? 'managed dir' : 'imported dir'}</div>
-        </div>
-        <div className="metric-cell">
-          <div className="metric-label">Uptime</div>
-          <div className="metric-value">{formatUptime(telemetry?.uptimeSec)}</div>
-          <div className="metric-sub">{isRunning ? 'since start' : server.state}</div>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
         <div className="card">
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 10 }}>
-            <h2 className="section-heading" style={{ margin: 0 }}>CPU Usage</h2>
+            <h2 className="section-heading" style={{ margin: 0 }}>
+              CPU Usage
+              <span className="mono tabular" style={{ marginLeft: 10, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                {telemetry?.cpuPercent != null ? `${telemetry.cpuPercent.toFixed(1)}%` : '—'}
+              </span>
+            </h2>
             <span className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
               {cpuStats.avg != null ? `avg ${cpuStats.avg.toFixed(1)}% · ` : ''}
               {cpuStats.peak != null ? `peak ${cpuStats.peak.toFixed(1)}% · ` : ''}
-              last {cpuSamples.length}s
+              {cpuSamples.length} pts
             </span>
           </div>
           <AreaChart
@@ -214,11 +191,17 @@ export function ResourcesPanel({ server, telemetry, onOpenFiles }: ResourcesPane
 
         <div className="card">
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 10 }}>
-            <h2 className="section-heading" style={{ margin: 0 }}>Memory Usage</h2>
+            <h2 className="section-heading" style={{ margin: 0 }}>
+              Memory Usage
+              <span className="mono tabular" style={{ marginLeft: 10, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                {telemetry?.ramUsedMb != null ? `${Math.round(telemetry.ramUsedMb)} MB` : '—'}
+                {ramMax > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> / {ramMax} MB</span>}
+              </span>
+            </h2>
             <span className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
               {ramStats.avg != null ? `avg ${Math.round(ramStats.avg)} MB · ` : ''}
               {ramStats.peak != null ? `peak ${Math.round(ramStats.peak)} MB · ` : ''}
-              last {ramSamples.length}s
+              {ramSamples.length} pts
             </span>
           </div>
           <AreaChart
@@ -227,6 +210,29 @@ export function ResourcesPanel({ server, telemetry, onOpenFiles }: ResourcesPane
             unit=""
             stroke="var(--accent-soft)"
             fill="rgba(229, 194, 135, 0.12)"
+          />
+        </div>
+
+        <div className="card">
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 10 }}>
+            <h2 className="section-heading" style={{ margin: 0 }}>
+              GPU Usage
+              <span className="mono tabular" style={{ marginLeft: 10, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                {telemetry?.gpuPercent != null ? `${telemetry.gpuPercent.toFixed(1)}%` : '—'}
+              </span>
+            </h2>
+            <span className="mono tabular" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              {gpuStats.avg != null ? `avg ${gpuStats.avg.toFixed(1)}% · ` : ''}
+              {gpuStats.peak != null ? `peak ${gpuStats.peak.toFixed(1)}% · ` : ''}
+              {gpuSamples.length > 0 ? `${gpuSamples.length} pts` : 'process tree'}
+            </span>
+          </div>
+          <AreaChart
+            samples={gpuSamples}
+            maxValue={100}
+            unit="%"
+            stroke="var(--status-running, #7ec699)"
+            fill="rgba(126, 198, 153, 0.12)"
           />
         </div>
       </div>
@@ -238,6 +244,10 @@ export function ResourcesPanel({ server, telemetry, onOpenFiles }: ResourcesPane
             <div className="meta-row">
               <span className="meta-key">State</span>
               <span className="meta-val">{server.state.toUpperCase()}</span>
+            </div>
+            <div className="meta-row">
+              <span className="meta-key">Uptime</span>
+              <span className="meta-val tabular">{formatUptime(telemetry?.uptimeSec)}</span>
             </div>
             <div className="meta-row">
               <span className="meta-key">Min RAM (-Xms)</span>
