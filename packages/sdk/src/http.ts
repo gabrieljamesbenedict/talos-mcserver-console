@@ -1,12 +1,16 @@
 import type {
+  ActivityEvent,
   BackupRecord,
   CoreConfig,
   CoreInfo,
   CreateServerInput,
   DeviceRecord,
+  DirectoryListing,
   FileEntry,
   ImportServerInput,
   InstalledModEntry,
+  JavaRuntimeInfo,
+  LoaderVersionsResult,
   ModrinthSearchHit,
   ModrinthVersion,
   PairingClaimResult,
@@ -30,6 +34,7 @@ export interface TalosClientOptions {
   baseUrl?: string;
   token?: string | null;
   transport?: TransportFn;
+  onUnauthorized?: (err: TalosApiError) => void;
 }
 
 export class TalosApiError extends Error {
@@ -47,11 +52,13 @@ export class TalosClient {
   private baseUrl: string;
   private token: string | null;
   private transport?: TransportFn;
+  private onUnauthorized?: (err: TalosApiError) => void;
 
   constructor(opts: TalosClientOptions = {}) {
     this.baseUrl = (opts.baseUrl ?? '').replace(/\/$/, '');
     this.token = opts.token ?? null;
     this.transport = opts.transport;
+    this.onUnauthorized = opts.onUnauthorized;
   }
 
   setToken(token: string | null): void {
@@ -97,11 +104,15 @@ export class TalosClient {
 
     if (!res.ok) {
       const errObj = (parsed ?? {}) as { error?: { code?: string; message?: string } };
-      throw new TalosApiError(
+      const apiErr = new TalosApiError(
         res.status,
         errObj.error?.code ?? 'REQUEST_FAILED',
         errObj.error?.message ?? `HTTP ${res.status}`,
       );
+      if (res.status === 401 && this.token) {
+        this.onUnauthorized?.(apiErr);
+      }
+      throw apiErr;
     }
     return parsed as T;
   }
@@ -116,6 +127,20 @@ export class TalosClient {
   updateConfig(patch: Partial<CoreConfig>): Promise<CoreConfig> {
     return this.request('PATCH', '/api/v1/system/config', patch);
   }
+  listJavaRuntimes(): Promise<{ runtimes: JavaRuntimeInfo[] }> {
+    return this.request('GET', '/api/v1/system/java');
+  }
+  getLoaderVersions(loader: string, includeSnapshots = false): Promise<LoaderVersionsResult> {
+    const qs = includeSnapshots ? '?includeSnapshots=true' : '';
+    return this.request('GET', `/api/v1/loaders/${encodeURIComponent(loader)}/versions${qs}`);
+  }
+  listDirectories(dirPath = ''): Promise<DirectoryListing> {
+    const qs = dirPath ? `?path=${encodeURIComponent(dirPath)}` : '';
+    return this.request('GET', `/api/v1/system/directories${qs}`);
+  }
+  openFolder(dirPath: string): Promise<{ ok: boolean; path: string }> {
+    return this.request('POST', '/api/v1/system/open-folder', { path: dirPath });
+  }
   startPairing(role: Role = 'player', ttlSeconds?: number): Promise<PairingStartResult> {
     return this.request('POST', '/api/v1/pair/start', { role, ttlSeconds });
   }
@@ -124,6 +149,9 @@ export class TalosClient {
   }
   listDevices(): Promise<{ devices: DeviceRecord[] }> {
     return this.request('GET', '/api/v1/devices');
+  }
+  updateDeviceRole(deviceId: string, role: Role): Promise<DeviceRecord> {
+    return this.request('PATCH', `/api/v1/devices/${encodeURIComponent(deviceId)}`, { role });
   }
   revokeDevice(deviceId: string): Promise<void> {
     return this.request('DELETE', `/api/v1/devices/${encodeURIComponent(deviceId)}`);
@@ -189,10 +217,16 @@ export class TalosClient {
     return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`);
   }
   writeFile(id: string, filePath: string, content: string): Promise<{ ok: boolean }> {
-    return this.request('PUT', `/api/v1/servers/${encodeURIComponent(id)}/file`, { path: filePath, content });
+    return this.request('PUT', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`, { path: filePath, content });
   }
   deleteFile(id: string, filePath: string): Promise<void> {
     return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/file?path=${encodeURIComponent(filePath)}`);
+  }
+  getFileDownloadUrl(id: string, filePath: string): string {
+    return `${this.baseUrl}/api/v1/servers/${encodeURIComponent(id)}/file/download?path=${encodeURIComponent(filePath)}`;
+  }
+  getActivity(id: string): Promise<{ events: ActivityEvent[] }> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/activity`);
   }
 
   // Backups
@@ -244,8 +278,11 @@ export class TalosClient {
   listSchedules(id: string): Promise<{ schedules: ScheduleRecord[] }> {
     return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/schedules`);
   }
-  createSchedule(id: string, input: { cron: string; action: ScheduleAction; payload?: string }): Promise<ScheduleRecord> {
+  createSchedule(id: string, input: { cron: string; action: ScheduleAction; payload?: string | null; enabled?: boolean }): Promise<ScheduleRecord> {
     return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/schedules`, input);
+  }
+  updateSchedule(id: string, scheduleId: string, patch: { cron?: string; action?: ScheduleAction; payload?: string | null; enabled?: boolean }): Promise<ScheduleRecord> {
+    return this.request('PATCH', `/api/v1/servers/${encodeURIComponent(id)}/schedules/${encodeURIComponent(scheduleId)}`, patch);
   }
   deleteSchedule(id: string, scheduleId: string): Promise<void> {
     return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/schedules/${encodeURIComponent(scheduleId)}`);

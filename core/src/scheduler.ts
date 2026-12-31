@@ -1,9 +1,16 @@
-import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProcessManager } from './processManager.js';
 import { createBackup } from './backups.js';
 
-export type ScheduleAction = 'start' | 'stop' | 'restart' | 'backup' | 'command';
+export type ScheduleAction = 'start' | 'stop' | 'restart' | 'backup' | 'command' | 'sequence';
+
+export interface SequenceStep {
+  action: 'start' | 'stop' | 'restart' | 'backup' | 'command' | 'wait';
+  payload?: string;
+  label?: string;
+  seconds?: number;
+  continueOnError?: boolean;
+}
 
 export interface ScheduleRow {
   id: string;
@@ -89,42 +96,102 @@ export class CronScheduler {
     }
   }
 
-  private async runSchedule(sched: ScheduleRow, timestamp: string): Promise<void> {
-    try {
-      switch (sched.action) {
-        case 'start':
-          await this.pm.power(sched.server_id, 'start');
-          break;
-        case 'stop':
-          await this.pm.power(sched.server_id, 'stop');
-          break;
-        case 'restart':
-          await this.pm.power(sched.server_id, 'restart');
-          break;
-        case 'backup':
-          await createBackup(this.db, this.pm, this.backupsDir, sched.server_id, {
-            label: sched.payload ?? 'scheduled',
-          });
-          break;
-        case 'command':
-          if (sched.payload) this.pm.sendCommand(sched.server_id, sched.payload);
-          break;
+  private async runStep(serverId: string, action: SequenceStep['action'], payload?: string, label?: string, seconds?: number): Promise<void> {
+    switch (action) {
+      case 'start':
+        await this.pm.power(serverId, 'start');
+        break;
+      case 'stop':
+        await this.pm.power(serverId, 'stop');
+        break;
+      case 'restart':
+        await this.pm.power(serverId, 'restart');
+        break;
+      case 'backup':
+        await createBackup(this.db, this.pm, this.backupsDir, serverId, {
+          label: label ?? payload ?? 'scheduled',
+        });
+        break;
+      case 'command':
+        if (payload) {
+          const res = this.pm.sendCommand(serverId, payload);
+          if (!res.ok) throw new Error(res.error ?? 'Failed to send command');
+        }
+        break;
+      case 'wait': {
+        const ms = Math.max(0, Math.min(3600, Number(seconds ?? 0))) * 1000;
+        if (ms > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, ms));
+        }
+        break;
       }
-      this.db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?').run(timestamp, sched.id);
+    }
+  }
+
+  private writeAudit(action: string, target: string, details: Record<string, unknown>, timestamp: string): void {
+    try {
       this.db
         .prepare(
-          `INSERT INTO audit_log (id, actor, action, target_id, details_json, created_at)
-           VALUES (?, 'scheduler', ?, ?, ?, ?)`,
+          `INSERT INTO audit_log (device_id, action, target, details_json, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
         )
-        .run(
-          `aud_${crypto.randomBytes(6).toString('hex')}`,
-          `schedule.${sched.action}`,
-          sched.server_id,
-          JSON.stringify({ scheduleId: sched.id, cron: sched.cron }),
-          timestamp,
-        );
+        .run('scheduler', action, target, JSON.stringify(details), timestamp);
+    } catch (err) {
+      console.error('[talos-core] failed to write schedule audit log:', err);
+    }
+  }
+
+  private async runSchedule(sched: ScheduleRow, timestamp: string): Promise<void> {
+    try {
+      if (sched.action === 'sequence') {
+        const steps = JSON.parse(sched.payload ?? '[]') as SequenceStep[];
+        if (!Array.isArray(steps)) {
+          throw new Error('Sequence payload must be a JSON array of steps');
+        }
+        for (let i = 0; i < steps.length; i++) {
+          const step = steps[i];
+          try {
+            await this.runStep(sched.server_id, step.action, step.payload, step.label, step.seconds);
+          } catch (stepErr) {
+            this.writeAudit(
+              'schedule.sequence.step_failed',
+              sched.server_id,
+              {
+                scheduleId: sched.id,
+                stepIndex: i,
+                stepAction: step.action,
+                error: stepErr instanceof Error ? stepErr.message : String(stepErr),
+              },
+              new Date().toISOString(),
+            );
+            if (!step.continueOnError) {
+              throw stepErr;
+            }
+          }
+        }
+      } else {
+        await this.runStep(sched.server_id, sched.action, sched.payload ?? undefined);
+      }
+
+      this.db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?').run(timestamp, sched.id);
+      this.writeAudit(
+        `schedule.${sched.action}`,
+        sched.server_id,
+        { scheduleId: sched.id, cron: sched.cron },
+        timestamp,
+      );
     } catch (err) {
       console.error(`[talos-core] schedule ${sched.id} (${sched.action}) failed:`, err);
+      this.writeAudit(
+        `schedule.${sched.action}.failed`,
+        sched.server_id,
+        {
+          scheduleId: sched.id,
+          cron: sched.cron,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        new Date().toISOString(),
+      );
     }
   }
 }

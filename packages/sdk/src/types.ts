@@ -4,6 +4,7 @@ export type SupportedLoader = 'vanilla' | 'paper' | 'fabric' | 'forge' | 'neofor
 
 export type ServerState =
   | 'stopped'
+  | 'downloading'
   | 'starting'
   | 'running'
   | 'stopping'
@@ -15,11 +16,46 @@ export type ServerState =
 export type PowerAction = 'start' | 'stop' | 'restart' | 'kill' | 'wake';
 
 export interface CoreInfo {
-  version: string;
+  name?: string;
+  version?: string;
+  coreVersion?: string;
   apiVersion: string;
-  platform: string;
+  platform?: string;
+  isLocal?: boolean;
+  lanEnabled?: boolean;
+  dataDir?: string;
+  javaCount?: number;
   uptimeSeconds?: number;
   javaRuntimes?: Array<{ path: string; version: string; major: number; vendor: string }>;
+}
+
+export interface JavaRuntimeInfo {
+  path: string;
+  version: string;
+  major: number;
+  vendor: string;
+}
+
+export interface LoaderVersionsResult {
+  loader: SupportedLoader;
+  versions: string[];
+  latest: string | null;
+  cachedAt: string;
+}
+
+export interface DirectoryListing {
+  currentPath: string;
+  parentPath: string | null;
+  directories: Array<{ name: string; path: string }>;
+}
+
+export interface ActivityEvent {
+  id: string;
+  ts: string;
+  time: string;
+  kind: 'join' | 'leave' | 'death' | 'advancement';
+  message: string;
+  player?: string;
 }
 
 export interface CoreConfig {
@@ -102,8 +138,8 @@ export interface FileEntry {
   name: string;
   path: string;
   isDirectory: boolean;
-  size?: number;
-  updatedAt?: string;
+  sizeBytes?: number;
+  modifiedAt?: string;
 }
 
 export interface BackupRecord {
@@ -143,7 +179,15 @@ export interface InstalledModEntry {
   updatedAt: string;
 }
 
-export type ScheduleAction = 'start' | 'stop' | 'restart' | 'backup' | 'command';
+export type ScheduleAction = 'start' | 'stop' | 'restart' | 'backup' | 'command' | 'sequence';
+
+export interface SequenceStep {
+  action: 'start' | 'stop' | 'restart' | 'backup' | 'command' | 'wait';
+  payload?: string;
+  label?: string;
+  seconds?: number;
+  continueOnError?: boolean;
+}
 
 export interface ScheduleRecord {
   id: string;
@@ -157,24 +201,66 @@ export interface ScheduleRecord {
 }
 
 export interface TelemetryPayload {
-  serverId: string;
-  cpuPercent?: number;
-  ramBytes?: number;
-  ramMaxBytes?: number;
-  diskBytes?: number;
-  tps?: number;
-  playersOnline?: number;
-  playersMax?: number;
-  uptimeSeconds?: number;
+  cpuPercent: number | null;
+  ramUsedMb: number | null;
+  ramMaxMb: number | null;
+  diskMb: number | null;
+  uptimeSec: number | null;
+  playersOnline: number;
+  playersMax: number;
+  tps: number | null;
 }
 
-export type WsChannel = 'console' | 'telemetry' | 'status';
+export interface ConsoleLinePayload {
+  seq?: number;
+  level?: 'INFO' | 'WARN' | 'ERROR' | 'FATAL' | 'RAW' | string;
+  text: string;
+  ts?: string;
+}
+
+export interface ConsoleHistoryPayload {
+  lines: ConsoleLinePayload[];
+}
+
+export interface ServerStatePayload {
+  previousState?: ServerState;
+  state: ServerState;
+  reason?: string | null;
+  exitCode?: number | null;
+}
+
+export interface ServerInstallPayload {
+  serverId?: string;
+  loader?: string;
+  phase?: string;
+  message?: string;
+}
+
+export interface PlayerEventPayload {
+  action: 'join' | 'leave';
+  player: string;
+  uuid?: string | null;
+  playersOnline: number;
+}
+
+export interface CrashDetectedPayload {
+  exitCode: number;
+  autoRestarting: boolean;
+  attempt: number;
+  diagnosis?: {
+    code?: string;
+    title?: string;
+    message?: string;
+    suggestion?: string;
+  };
+}
+
+export type WsChannel = 'console' | 'telemetry' | 'state' | 'players' | 'alerts';
 
 export interface WsMessage {
   type: string;
-  serverId?: string;
-  lines?: string[];
-  line?: string;
+  serverId?: string | null;
+  ts?: string;
   payload?: unknown;
   [key: string]: unknown;
 }

@@ -5,5 +5,14 @@ contextBridge.exposeInMainWorld('talosDesktop', {
     ipcRenderer.invoke('talos:ipcRequest', method, urlPath, body),
   pickDirectory: () => ipcRenderer.invoke('talos:pickDirectory'),
   openExternal: (url: string) => ipcRenderer.invoke('talos:openExternal', url),
+  openPath: (dirPath: string) => ipcRenderer.invoke('talos:openPath', dirPath),
   discoverCores: (timeoutMs?: number) => ipcRenderer.invoke('talos:discoverCores', timeoutMs),
+  wsConnect: () => ipcRenderer.send('talos:wsConnect'),
+  wsSend: (msg: Record<string, unknown>) => ipcRenderer.send('talos:wsSend', msg),
+  wsDisconnect: () => ipcRenderer.send('talos:wsDisconnect'),
+  onWsMessage: (cb: (raw: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, raw: string) => cb(raw);
+    ipcRenderer.on('talos:wsMessage', handler);
+    return () => ipcRenderer.removeListener('talos:wsMessage', handler);
+  },
 });

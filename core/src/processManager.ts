@@ -46,9 +46,19 @@ export interface CrashDiagnosis {
   suggestion: string;
 }
 
+export interface ActivityEvent {
+  id: string;
+  ts: string;
+  time: string;
+  kind: 'join' | 'leave' | 'death' | 'advancement';
+  message: string;
+  player?: string;
+}
+
 interface ServerRuntime {
   proc: ChildProcessWithoutNullStreams | null;
   ringBuffer: ConsoleLineItem[];
+  activity: ActivityEvent[];
   nextSeq: number;
   locked: boolean;
   stoppingIntentionally: boolean;
@@ -59,6 +69,15 @@ interface ServerRuntime {
 }
 
 const RING_BUFFER_MAX = 1500;
+const ACTIVITY_MAX = 120;
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE_RE, '');
+}
+
+const DEATH_MESSAGE_RE =
+  /^([A-Za-z0-9_]{1,16}) (?:was slain by|was shot by|was blown up by|was killed by|was pummeled by|was squished|was impaled|was struck by lightning|was poked to death|was burnt to a crisp|was fireballed|was frozen|was obliterated|was stung|was squashed|was pricked|went up in flames|burned to death|tried to swim in lava|fell from a high place|fell off|fell out of the world|fell while|hit the ground too hard|drowned|starved to death|suffocated in a wall|withered away|experienced kinetic energy|discovered the floor was lava|walked into fire|died|blew up|didn't want to live|left the confines of this world)\b/;
 
 function tagSeverity(line: string): ConsoleLineItem['level'] {
   if (/\/FATAL\]|\bFATAL\b/i.test(line)) return 'FATAL';
@@ -124,6 +143,7 @@ export class ProcessManager {
   private emitState: (serverId: string, previousState: ServerState, state: ServerState, reason?: string | null, exitCode?: number | null) => void;
   private emitLine: (serverId: string, line: ConsoleLineItem) => void;
   private emitPlayer: (serverId: string, action: 'join' | 'leave', player: string, playersOnline: number) => void;
+  private emitActivity?: (serverId: string, event: ActivityEvent) => void;
   private emitCrash: (serverId: string, exitCode: number, autoRestarting: boolean, attempt: number, diagnosis: CrashDiagnosis) => void;
 
   constructor(
@@ -132,6 +152,7 @@ export class ProcessManager {
       emitState: (serverId: string, previousState: ServerState, state: ServerState, reason?: string | null, exitCode?: number | null) => void;
       emitLine: (serverId: string, line: ConsoleLineItem) => void;
       emitPlayer: (serverId: string, action: 'join' | 'leave', player: string, playersOnline: number) => void;
+      emitActivity?: (serverId: string, event: ActivityEvent) => void;
       emitCrash: (serverId: string, exitCode: number, autoRestarting: boolean, attempt: number, diagnosis: CrashDiagnosis) => void;
     },
   ) {
@@ -139,6 +160,7 @@ export class ProcessManager {
     this.emitState = callbacks.emitState;
     this.emitLine = callbacks.emitLine;
     this.emitPlayer = callbacks.emitPlayer;
+    this.emitActivity = callbacks.emitActivity;
     this.emitCrash = callbacks.emitCrash;
   }
 
@@ -148,6 +170,7 @@ export class ProcessManager {
       rt = {
         proc: null,
         ringBuffer: [],
+        activity: [],
         nextSeq: 1,
         locked: false,
         stoppingIntentionally: false,
@@ -159,6 +182,29 @@ export class ProcessManager {
       this.runtimes.set(serverId, rt);
     }
     return rt;
+  }
+
+  getActivity(serverId: string, limit = 80): ActivityEvent[] {
+    return this.getRuntime(serverId).activity.slice(-limit);
+  }
+
+  private pushActivity(serverId: string, kind: ActivityEvent['kind'], message: string, player?: string): void {
+    const rt = this.getRuntime(serverId);
+    const now = new Date();
+    const time = now.toTimeString().slice(0, 8);
+    const ev: ActivityEvent = {
+      id: `act_${rt.nextSeq}_${Date.now().toString(36)}`,
+      ts: now.toISOString(),
+      time,
+      kind,
+      message,
+      player,
+    };
+    rt.activity.push(ev);
+    if (rt.activity.length > ACTIVITY_MAX) {
+      rt.activity.shift();
+    }
+    this.emitActivity?.(serverId, ev);
   }
 
   getServer(serverId: string): ServerRow | undefined {
@@ -198,10 +244,11 @@ export class ProcessManager {
 
   private appendLine(serverId: string, text: string): void {
     const rt = this.getRuntime(serverId);
+    const cleanText = stripAnsi(text);
     const item: ConsoleLineItem = {
       seq: rt.nextSeq++,
-      level: tagSeverity(text),
-      text,
+      level: tagSeverity(cleanText),
+      text: cleanText,
       ts: new Date().toISOString(),
     };
     rt.ringBuffer.push(item);
@@ -210,27 +257,44 @@ export class ProcessManager {
     }
     this.emitLine(serverId, item);
 
-    // Lightweight log matchers
-    if (/Done \([\d.]+s\)!/.test(text)) {
+    // Lightweight log matchers (run on ANSI-stripped text)
+    if (/Done \([\d.]+s\)!/.test(cleanText)) {
       const row = this.getServer(serverId);
       if (row && row.state === 'starting') {
         this.setState(serverId, 'running', 'ready_log_matched');
       }
     }
 
-    const joinMatch = text.match(/\]: ([A-Za-z0-9_]{1,16}) joined the game/);
+    const bodyMatch = cleanText.match(/\]:\s*(.+)$/);
+    const body = bodyMatch ? bodyMatch[1].trim() : '';
+
+    const joinMatch = body.match(/^([A-Za-z0-9_]{1,16}) joined the game$/);
     if (joinMatch) {
       rt.playersOnline.add(joinMatch[1]);
       this.emitPlayer(serverId, 'join', joinMatch[1], rt.playersOnline.size);
+      this.pushActivity(serverId, 'join', `${joinMatch[1]} joined the game`, joinMatch[1]);
     }
 
-    const leaveMatch = text.match(/\]: ([A-Za-z0-9_]{1,16}) left the game/);
+    const leaveMatch = body.match(/^([A-Za-z0-9_]{1,16}) left the game$/);
     if (leaveMatch) {
       rt.playersOnline.delete(leaveMatch[1]);
       this.emitPlayer(serverId, 'leave', leaveMatch[1], rt.playersOnline.size);
+      this.pushActivity(serverId, 'leave', `${leaveMatch[1]} left the game`, leaveMatch[1]);
     }
 
-    if (/Saved the game/i.test(text) && rt.saveWaiters.length > 0) {
+    if (body && !joinMatch && !leaveMatch) {
+      const advMatch = body.match(/^([A-Za-z0-9_]{1,16}) (?:has made the advancement|has completed the challenge|has reached the goal) \[(.+)\]$/);
+      if (advMatch) {
+        this.pushActivity(serverId, 'advancement', body, advMatch[1]);
+      } else {
+        const deathMatch = body.match(DEATH_MESSAGE_RE);
+        if (deathMatch) {
+          this.pushActivity(serverId, 'death', body, deathMatch[1]);
+        }
+      }
+    }
+
+    if (/Saved the game/i.test(cleanText) && rt.saveWaiters.length > 0) {
       const waiters = rt.saveWaiters.splice(0, rt.saveWaiters.length);
       for (const resolve of waiters) resolve();
     }
@@ -272,6 +336,31 @@ export class ProcessManager {
     return preferred ?? files[0] ?? null;
   }
 
+  private findModLoaderArgFile(dir: string): string | null {
+    const argFileName = process.platform === 'win32' ? 'win_args.txt' : 'unix_args.txt';
+    const baseDirs = [
+      path.join('libraries', 'net', 'neoforged', 'neoforge'),
+      path.join('libraries', 'net', 'minecraftforge', 'forge'),
+    ];
+    for (const relBase of baseDirs) {
+      const fullBase = path.join(dir, relBase);
+      if (!fs.existsSync(fullBase)) continue;
+      let versions: string[];
+      try {
+        versions = fs.readdirSync(fullBase).sort().reverse();
+      } catch {
+        continue;
+      }
+      for (const ver of versions) {
+        const candidate = path.join(relBase, ver, argFileName);
+        if (fs.existsSync(path.join(dir, candidate))) {
+          return candidate.replace(/\\/g, '/');
+        }
+      }
+    }
+    return null;
+  }
+
   async power(
     serverId: string,
     action: 'start' | 'stop' | 'restart' | 'kill' | 'wake',
@@ -305,13 +394,23 @@ export class ProcessManager {
           return { ok: false, status: 409, code: 'PORT_IN_USE', message: `Port ${row.port} is already in use` };
         }
 
-        const jar = this.findServerJar(row.directory);
-        if (!jar) {
-          return { ok: false, status: 409, code: 'MISSING_SERVER_JAR', message: `No server JAR found in ${row.directory}` };
+        const argFile = this.findModLoaderArgFile(row.directory);
+        const jar = argFile ? null : this.findServerJar(row.directory);
+        if (!argFile && !jar) {
+          return { ok: false, status: 409, code: 'MISSING_SERVER_JAR', message: `No server JAR or Forge/NeoForge argfile found in ${row.directory}` };
         }
 
         const javaExe = row.java_path || (process.platform === 'win32' ? 'java.exe' : 'java');
-        const args = [`-Xms${row.ram_min_mb}M`, `-Xmx${row.ram_max_mb}M`, '-jar', jar, 'nogui'];
+        const hasUserJvmArgs = fs.existsSync(path.join(row.directory, 'user_jvm_args.txt'));
+        const args = argFile
+          ? [
+              `-Xms${row.ram_min_mb}M`,
+              `-Xmx${row.ram_max_mb}M`,
+              ...(hasUserJvmArgs ? ['@user_jvm_args.txt'] : []),
+              `@${argFile}`,
+              'nogui',
+            ]
+          : [`-Xms${row.ram_min_mb}M`, `-Xmx${row.ram_max_mb}M`, '-jar', jar!, 'nogui'];
 
         rt.stoppingIntentionally = false;
         rt.playersOnline.clear();
