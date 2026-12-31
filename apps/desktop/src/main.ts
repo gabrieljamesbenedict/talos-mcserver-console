@@ -5,6 +5,7 @@ import http from 'node:http';
 import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { checkDesktopUpdate, installDesktopUpdate } from './updater.js';
 
 const DISCOVERY_PORT = 45890;
 const DISCOVERY_PROBE = 'TALOS_DISCOVER';
@@ -306,6 +307,14 @@ ipcMain.handle('talos:openPath', async (_event, dirPath: string) => {
 
 ipcMain.handle('talos:discoverCores', async (_event, timeoutMs?: number) => {
   return discoverCoresOnLan(typeof timeoutMs === 'number' ? timeoutMs : 1500);
+});
+
+ipcMain.handle('talos:check-desktop-update', async () => {
+  return checkDesktopUpdate();
+});
+
+ipcMain.handle('talos:install-desktop-update', async () => {
+  return installDesktopUpdate();
 });
 
 app.whenReady().then(() => {

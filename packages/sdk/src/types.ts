@@ -63,7 +63,46 @@ export interface CoreConfig {
   lanPort: number;
   serveWebUi: boolean;
   upnpEnabled: boolean;
+  autoCheckUpdates?: boolean;
+  updateRepo?: string;
   restartRequired?: boolean;
+}
+
+export type UpdateStatus = 'up-to-date' | 'update-available' | 'no-releases' | 'error';
+
+export interface UpdateAsset {
+  name: string;
+  url: string;
+  size: number;
+  contentType?: string;
+  kind?: 'core' | 'desktop' | 'checksums' | 'other';
+}
+
+export interface UpdateInfo {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseName?: string;
+  releaseUrl?: string;
+  notes?: string;
+  publishedAt?: string;
+  assets: UpdateAsset[];
+  matchedCoreAsset?: UpdateAsset | null;
+  matchedDesktopAsset?: UpdateAsset | null;
+  checksumAsset?: UpdateAsset | null;
+  isDevMode: boolean;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface UpdateApplyResult {
+  ok: boolean;
+  status: 'restarting' | 'up-to-date' | 'no-releases' | 'refused';
+  message: string;
+  targetVersion?: string;
+  stagedFile?: string;
+  sha256Verified?: boolean;
+  scriptPath?: string;
 }
 
 export interface ServerSummary {
@@ -200,15 +239,41 @@ export interface ScheduleRecord {
   created_at: string;
 }
 
+export interface StorageBreakdown {
+  totalMb: number;
+  worldMb: number;
+  addonsMb: number;
+  backupsMb: number;
+  hostFreeMb: number | null;
+}
+
+export interface TelemetryHostInfo {
+  cpuCores: number;
+  totalRamMb: number;
+}
+
 export interface TelemetryPayload {
   cpuPercent: number | null;
   ramUsedMb: number | null;
   ramMaxMb: number | null;
+  gpuPercent?: number | null;
   diskMb: number | null;
   uptimeSec: number | null;
   playersOnline: number;
   playersMax: number;
   tps: number | null;
+  mspt?: number | null;
+  pid?: number | null;
+  storage?: StorageBreakdown | null;
+  host?: TelemetryHostInfo;
+}
+
+export interface TelemetrySnapshotResponse {
+  latest: TelemetryPayload | null;
+  history: TelemetryPayload[];
+  host: TelemetryHostInfo;
+  pid: number | null;
+  storage: StorageBreakdown | null;
 }
 
 export interface ConsoleLinePayload {
@@ -263,4 +328,46 @@ export interface WsMessage {
   ts?: string;
   payload?: unknown;
   [key: string]: unknown;
+}
+
+export type WorldDimensionId = 'overworld' | 'nether' | 'end';
+
+export interface WorldDimension {
+  id: WorldDimensionId;
+  label: string;
+  path: string;
+  exists: boolean;
+  sizeBytes: number;
+  updatedAt: string | null;
+}
+
+export interface DatapackEntry {
+  name: string;
+  type: 'zip' | 'dir';
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface WorldInfo {
+  levelName: string;
+  seed: string;
+  worldType: string;
+  totalSizeBytes: number;
+  dimensions: WorldDimension[];
+  datapacks: DatapackEntry[];
+}
+
+export type GameruleCategory = 'World' | 'Gameplay' | 'Mobs' | 'Drops' | 'Players';
+
+export interface GameruleDef {
+  name: string;
+  category: GameruleCategory;
+  type: 'boolean' | 'integer';
+  defaultValue: boolean | number;
+  description: string;
+}
+
+export interface GamerulesResponse {
+  running: boolean;
+  gamerules: GameruleDef[];
 }

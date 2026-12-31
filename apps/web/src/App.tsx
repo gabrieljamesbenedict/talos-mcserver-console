@@ -15,13 +15,16 @@ import type {
   ServerDetail,
   ServerInstallPayload,
   ServerStatePayload,
+  StorageBreakdown,
   SupportedLoader,
+  TelemetryHostInfo,
   TelemetryPayload,
 } from '@talos/sdk';
 import { useTalos } from './context/TalosContext';
 import { useServers } from './context/ServersContext';
 import { useToast } from './context/ToastContext';
 import { PlayersPanel } from './components/PlayersPanel';
+import { WorldPanel } from './components/WorldPanel';
 import { FilesPanel } from './components/FilesPanel';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ConfirmDialog } from './components/DialogModal';
@@ -29,6 +32,7 @@ import { CreateServerPanel } from './components/CreateServerPanel';
 import { DashboardPanel } from './components/DashboardPanel';
 import { SchedulesPanel } from './components/SchedulesPanel';
 import { ResourcesPanel } from './components/ResourcesPanel';
+import { UpdatesPanel } from './components/UpdatesPanel';
 
 function isLocalCoreUrl(url: string): boolean {
   try {
@@ -597,9 +601,20 @@ function ServerWorkspace() {
   const { toast } = useToast();
   const [server, setServer] = useState<ServerDetail | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
-  const validTabs = ['dashboard', 'console', 'players', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
-  type TabName = (typeof validTabs)[number];
-  const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
+  const [telemetryHistory, setTelemetryHistory] = useState<{
+    cpu: number[];
+    ram: number[];
+    gpu: number[];
+  }>({ cpu: [], ram: [], gpu: [] });
+  const [hostInfo, setHostInfo] = useState<TelemetryHostInfo | null>(null);
+  const [serverPid, setServerPid] = useState<number | null>(null);
+  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdown | null>(null);
+  const modsUiEnabled = import.meta.env.DEV;
+  const validTabs = modsUiEnabled
+    ? (['dashboard', 'console', 'players', 'world', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const)
+    : (['dashboard', 'console', 'players', 'world', 'resources', 'files', 'backups', 'schedules', 'settings'] as const);
+  type TabName = 'dashboard' | 'console' | 'players' | 'world' | 'resources' | 'mods' | 'files' | 'backups' | 'schedules' | 'settings';
+  const tab: TabName = (validTabs as readonly string[]).includes(rawTab ?? 'dashboard')
     ? ((rawTab ?? 'dashboard') as TabName)
     : 'dashboard';
 
@@ -640,11 +655,40 @@ function ServerWorkspace() {
     updateServerState(s.id, s.state);
     const l = await client.getLogs(id, 200);
     setLogs((l.lines ?? []).map(toLineText));
+    try {
+      const snap = await client.getTelemetry(id);
+      setHostInfo(snap.host ?? null);
+      setServerPid(snap.pid ?? null);
+      setStorageBreakdown(snap.storage ?? null);
+      if (snap.latest) setTelemetry(snap.latest);
+      if (Array.isArray(snap.history) && snap.history.length > 0) {
+        setTelemetryHistory({
+          cpu: snap.history
+            .map((h) => h.cpuPercent)
+            .filter((v): v is number => v != null && Number.isFinite(v))
+            .slice(-120),
+          ram: snap.history
+            .map((h) => h.ramUsedMb)
+            .filter((v): v is number => v != null && Number.isFinite(v))
+            .slice(-120),
+          gpu: snap.history
+            .map((h) => h.gpuPercent)
+            .filter((v): v is number => v != null && Number.isFinite(v))
+            .slice(-120),
+        });
+      }
+    } catch {
+      // Telemetry snapshot is optional while booting
+    }
   };
 
   useEffect(() => {
     setServer(null);
     setTelemetry(null);
+    setTelemetryHistory({ cpu: [], ram: [], gpu: [] });
+    setHostInfo(null);
+    setServerPid(null);
+    setStorageBreakdown(null);
     setLogs([]);
     setBackups([]);
     setMods([]);
@@ -671,7 +715,26 @@ function ServerWorkspace() {
         }
       } else if (msg.type === 'telemetry.tick') {
         const payload = msg.payload as TelemetryPayload | undefined;
-        if (payload) setTelemetry(payload);
+        if (payload) {
+          setTelemetry(payload);
+          if (payload.host) setHostInfo(payload.host);
+          if (payload.pid !== undefined) setServerPid(payload.pid ?? null);
+          if (payload.storage) setStorageBreakdown(payload.storage);
+          setTelemetryHistory((prev) => ({
+            cpu:
+              payload.cpuPercent != null && Number.isFinite(payload.cpuPercent)
+                ? [...prev.cpu.slice(-119), payload.cpuPercent]
+                : prev.cpu,
+            ram:
+              payload.ramUsedMb != null && Number.isFinite(payload.ramUsedMb)
+                ? [...prev.ram.slice(-119), payload.ramUsedMb]
+                : prev.ram,
+            gpu:
+              payload.gpuPercent != null && Number.isFinite(payload.gpuPercent)
+                ? [...prev.gpu.slice(-119), payload.gpuPercent]
+                : prev.gpu,
+          }));
+        }
       } else if (msg.type === 'server.state') {
         const payload = msg.payload as ServerStatePayload | undefined;
         const nextState = payload?.state;
@@ -680,6 +743,7 @@ function ServerWorkspace() {
           updateServerState(id, nextState);
           if (nextState === 'stopped' || nextState === 'crashed' || nextState === 'downloading') {
             setTelemetry(null);
+            setTelemetryHistory({ cpu: [], ram: [], gpu: [] });
           }
           if (payload?.reason === 'install_complete') {
             toast('Server loader installed and ready', 'success');
@@ -715,7 +779,7 @@ function ServerWorkspace() {
   useEffect(() => {
     if (!id) return;
     if (tab === 'backups') void client.listBackups(id).then((r) => setBackups(r.backups ?? []));
-    if (tab === 'mods') void client.listInstalledMods(id).then((r) => setMods(r.mods ?? []));
+    if (modsUiEnabled && tab === 'mods') void client.listInstalledMods(id).then((r) => setMods(r.mods ?? []));
     if (tab === 'schedules') void client.listSchedules(id).then((r) => setSchedules(r.schedules ?? []));
   }, [id, tab, client]);
 
@@ -873,6 +937,10 @@ function ServerWorkspace() {
         <ResourcesPanel
           server={server}
           telemetry={telemetry}
+          history={telemetryHistory}
+          host={hostInfo}
+          pid={serverPid}
+          storage={storageBreakdown}
           onOpenFiles={() => navigate(`/servers/${id}/files`)}
         />
       )}
@@ -958,7 +1026,11 @@ function ServerWorkspace() {
 
       {tab === 'players' && <PlayersPanel serverId={id} />}
 
-      {tab === 'mods' && (
+      {tab === 'world' && (
+        <WorldPanel serverId={id} serverState={server.state} serverDirectory={server.directory} />
+      )}
+
+      {modsUiEnabled && tab === 'mods' && (
         <div>
           <form onSubmit={handleSearchModrinth} className="toolbar-row">
             <input
@@ -1497,6 +1569,8 @@ function SettingsPage() {
         </div>
       )}
 
+      <UpdatesPanel config={config} onPatchConfig={patchConfig} />
+
       <div className="section-block">
         <h2 className="section-heading">Pair New Device</h2>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1640,8 +1714,9 @@ function Shell({ children }: { children: React.ReactNode }) {
   const matchServer = location.pathname.match(/^\/servers\/([^/]+)/);
   const currentServerId = matchServer && matchServer[1] !== 'new' ? matchServer[1] : servers[0]?.id;
   const currentServer = servers.find((s) => s.id === currentServerId);
-  const contentLabel =
-    currentServer?.loader === 'paper'
+  const contentLabel = !import.meta.env.DEV
+    ? null
+    : currentServer?.loader === 'paper'
       ? 'Plugins'
       : ['fabric', 'forge', 'neoforge'].includes(currentServer?.loader ?? '')
         ? 'Mods'
@@ -1652,7 +1727,19 @@ function Shell({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <span>TALOS</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, lineHeight: 1 }}>
+            <svg
+              viewBox="0 0 32 32"
+              width="18"
+              height="18"
+              aria-hidden="true"
+              style={{ flexShrink: 0, display: 'block' }}
+            >
+              <polygon points="10.5,2 21.5,2 30,10.5 30,21.5 21.5,30 10.5,30 2,21.5 2,10.5" fill="var(--accent)" />
+              <path d="M8.5 10h15v4H18v10.5h-4V14H8.5z" fill="var(--bg-base, #141210)" />
+            </svg>
+            <span style={{ display: 'block', lineHeight: 1, marginTop: 1, whiteSpace: 'nowrap' }}>Talos Console</span>
+          </span>
           <button
             type="button"
             className="btn btn-sm btn-ghost sidebar-toggle"
@@ -1697,9 +1784,10 @@ function Shell({ children }: { children: React.ReactNode }) {
               >
                 Dashboard
               </Link>
+              <Link className={isActive(`/servers/${currentServerId}/resources`)} to={`/servers/${currentServerId}/resources`}>Resources</Link>
               <Link className={isActive(`/servers/${currentServerId}/console`)} to={`/servers/${currentServerId}/console`}>Console</Link>
               <Link className={isActive(`/servers/${currentServerId}/players`)} to={`/servers/${currentServerId}/players`}>Players</Link>
-              <Link className={isActive(`/servers/${currentServerId}/resources`)} to={`/servers/${currentServerId}/resources`}>Resources</Link>
+              <Link className={isActive(`/servers/${currentServerId}/world`)} to={`/servers/${currentServerId}/world`}>World</Link>
               {contentLabel && (
                 <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>{contentLabel}</Link>
               )}

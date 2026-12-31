@@ -7,6 +7,8 @@ export interface CoreConfig {
   lanPort: number;
   serveWebUi: boolean;
   upnpEnabled: boolean;
+  autoCheckUpdates: boolean;
+  updateRepo?: string;
 }
 
 export const DEFAULT_CONFIG: CoreConfig = {
@@ -14,6 +16,7 @@ export const DEFAULT_CONFIG: CoreConfig = {
   lanPort: 25580,
   serveWebUi: true,
   upnpEnabled: false,
+  autoCheckUpdates: true,
 };
 
 export function atomicWriteFileSync(targetPath: string, content: string): void {
@@ -63,6 +66,8 @@ export function loadConfig(dataDir: string): CoreConfig {
     lanPort: typeof raw.lanPort === 'number' ? raw.lanPort : DEFAULT_CONFIG.lanPort,
     serveWebUi: typeof raw.serveWebUi === 'boolean' ? raw.serveWebUi : DEFAULT_CONFIG.serveWebUi,
     upnpEnabled: typeof raw.upnpEnabled === 'boolean' ? raw.upnpEnabled : DEFAULT_CONFIG.upnpEnabled,
+    autoCheckUpdates: typeof raw.autoCheckUpdates === 'boolean' ? raw.autoCheckUpdates : DEFAULT_CONFIG.autoCheckUpdates,
+    ...(typeof raw.updateRepo === 'string' && raw.updateRepo.trim() ? { updateRepo: raw.updateRepo.trim() } : {}),
   };
 }
 

@@ -16,7 +16,7 @@ import { discoverJavaRuntimes, type JavaRuntime } from './java.js';
 import { ProcessManager, type ServerRow } from './processManager.js';
 import { addPlayerEntry, getPlayerLists, removePlayerEntry, type PlayerListName } from './players.js';
 import { readServerProperties, writeServerProperties, type PropertyValue } from './properties.js';
-import { startTelemetrySampler } from './telemetry.js';
+import { getTelemetrySnapshot, startTelemetrySampler } from './telemetry.js';
 import {
   authenticateToken,
   claimPairingPin,
@@ -38,6 +38,18 @@ import { WsHub, type Role } from './wsHub.js';
 import { installServerLoader, isSupportedLoader, listLoaderVersions, SUPPORTED_LOADERS } from './loaders.js';
 import { createBackup, deleteBackup, restoreBackup, type BackupRow } from './backups.js';
 import {
+  CURATED_GAMERULES,
+  createNewWorldConfig,
+  deleteDatapackEntry,
+  extractWorldZip,
+  getWorldInfo,
+  isValidDimensionId,
+  resetDimensionFolder,
+  uploadDatapackZip,
+  validateGameruleInput,
+  zipDimensionBuffer,
+} from './worlds.js';
+import {
   deleteInstalledMod,
   getProjectVersions,
   installModrinthVersion,
@@ -48,8 +60,14 @@ import {
 import { CronScheduler, type ScheduleAction } from './scheduler.js';
 import { WakeOnJoinManager } from './wakeProxy.js';
 import { startDiscoveryResponder, type DiscoveryResponder } from './discovery.js';
+import {
+  applyCoreUpdate,
+  checkForUpdates,
+  resolveCurrentVersion,
+  resolveUpdateRepo,
+} from './updater.js';
 
-export const CORE_VERSION = '0.1.0';
+export const CORE_VERSION = resolveCurrentVersion('0.1.0');
 export const API_VERSION = 'v1';
 
 interface CoreContext {
@@ -62,6 +80,7 @@ interface CoreContext {
   pm: ProcessManager;
   wsHub: WsHub;
   wakeProxy: WakeOnJoinManager;
+  onRequestShutdown?: () => void;
 }
 
 function sendError(
@@ -190,11 +209,51 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     }
     if (typeof body.serveWebUi === 'boolean') ctx.config.serveWebUi = body.serveWebUi;
     if (typeof body.upnpEnabled === 'boolean') ctx.config.upnpEnabled = body.upnpEnabled;
+    if (typeof body.autoCheckUpdates === 'boolean') ctx.config.autoCheckUpdates = body.autoCheckUpdates;
     saveConfig(ctx.dataDir, ctx.config);
     return {
       ...ctx.config,
       restartRequired: ctx.config.lanPort !== prevPort || ctx.config.lanEnabled !== prevLanEnabled,
     };
+  });
+
+  app.get('/api/v1/system/update', async (req) => {
+    const query = (req.query ?? {}) as { force?: string };
+    const force = query.force === '1' || query.force === 'true';
+    return checkForUpdates({
+      currentVersion: CORE_VERSION,
+      repo: resolveUpdateRepo(ctx.config),
+      force,
+    });
+  });
+
+  app.post('/api/v1/system/update/check', async () => {
+    return checkForUpdates({
+      currentVersion: CORE_VERSION,
+      repo: resolveUpdateRepo(ctx.config),
+      force: true,
+    });
+  });
+
+  app.post('/api/v1/system/update/apply', async (req, reply) => {
+    const auth = (req as unknown as { auth?: AuthContext }).auth;
+    if (auth && !hasRole(auth.role, 'admin')) {
+      return sendError(reply, 403, 'FORBIDDEN', 'Admin role required to apply updates');
+    }
+    try {
+      const result = await applyCoreUpdate({
+        dataDir: ctx.dataDir,
+        config: ctx.config,
+        currentVersion: CORE_VERSION,
+        onTriggerExit: ctx.onRequestShutdown,
+      });
+      if (result.status === 'refused') {
+        return sendError(reply, 409, 'DEV_MODE_REFUSED', result.message);
+      }
+      return result;
+    } catch (err) {
+      return sendError(reply, 502, 'UPDATE_FAILED', err instanceof Error ? err.message : String(err));
+    }
   });
 
   app.get('/api/v1/loaders/:loader/versions', async (req, reply) => {
@@ -657,6 +716,39 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     return { events: ctx.pm.getActivity(id, 100) };
   });
 
+  app.get('/api/v1/servers/:id/telemetry', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const snap = await getTelemetrySnapshot(id, row, ctx.pm);
+    if ((req as unknown as { auth?: AuthContext }).auth?.role === 'player') {
+      return {
+        latest: snap.latest
+          ? {
+              cpuPercent: null,
+              ramUsedMb: null,
+              ramMaxMb: null,
+              gpuPercent: null,
+              diskMb: null,
+              uptimeSec: null,
+              playersOnline: snap.latest.playersOnline,
+              playersMax: snap.latest.playersMax,
+              tps: null,
+              mspt: null,
+              pid: null,
+              storage: null,
+              host: snap.host,
+            }
+          : null,
+        history: [],
+        host: snap.host,
+        pid: null,
+        storage: null,
+      };
+    }
+    return snap;
+  });
+
   app.put('/api/v1/servers/:id/file', async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { path?: string; content?: string };
@@ -681,6 +773,213 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     const result = deleteJailedPath(row.directory, relPath);
     if (!result.ok) return sendError(reply, result.status, result.code, result.message);
     return reply.code(204).send();
+  });
+
+  // --- World Management ---
+  app.get('/api/v1/servers/:id/world', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    try {
+      return getWorldInfo(row.directory, row.loader);
+    } catch (err) {
+      return sendError(reply, 500, 'WORLD_READ_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.post('/api/v1/servers/:id/world/dimensions/:dim/reset', async (req, reply) => {
+    const { id, dim } = req.params as { id: string; dim: string };
+    if (!isValidDimensionId(dim)) {
+      return sendError(reply, 400, 'INVALID_DIMENSION', 'Dimension must be overworld, nether, or end');
+    }
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    if (row.state !== 'stopped' && row.state !== 'crashed') {
+      return sendError(reply, 409, 'SERVER_RUNNING', 'Stop the server before resetting a dimension');
+    }
+    const body = (req.body ?? {}) as { backup?: boolean };
+    const shouldBackup = body.backup !== false;
+    let backupId: string | null = null;
+    try {
+      if (shouldBackup) {
+        const bak = await createBackup(ctx.db, ctx.pm, ctx.backupsDir, id, { label: `pre-reset-${dim}` });
+        backupId = bak.id;
+      }
+      const res = resetDimensionFolder(row.directory, row.loader, dim);
+      return { ok: true, dim, deletedPath: res.deletedPath, backupId };
+    } catch (err) {
+      return sendError(reply, 500, 'DIMENSION_RESET_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.get('/api/v1/servers/:id/world/dimensions/:dim/download', async (req, reply) => {
+    const { id, dim } = req.params as { id: string; dim: string };
+    if (!isValidDimensionId(dim)) {
+      return sendError(reply, 400, 'INVALID_DIMENSION', 'Dimension must be overworld, nether, or end');
+    }
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    try {
+      const { filename, buffer } = zipDimensionBuffer(row.directory, row.loader, dim);
+      reply.header('Content-Type', 'application/zip');
+      reply.header('Content-Disposition', `attachment; filename="${filename}"`);
+      return reply.send(buffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('does not exist')) return sendError(reply, 404, 'DIMENSION_NOT_FOUND', msg);
+      return sendError(reply, 500, 'DIMENSION_DOWNLOAD_FAILED', msg);
+    }
+  });
+
+  app.post('/api/v1/servers/:id/world/new', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    if (row.state !== 'stopped' && row.state !== 'crashed') {
+      return sendError(reply, 409, 'SERVER_RUNNING', 'Stop the server before creating a new world');
+    }
+    const body = (req.body ?? {}) as {
+      levelName?: string;
+      seed?: string;
+      worldType?: string;
+      wipeExisting?: boolean;
+      backup?: boolean;
+    };
+    if (!body.levelName || !body.levelName.trim()) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'levelName is required');
+    }
+    let backupId: string | null = null;
+    try {
+      if (body.wipeExisting && body.backup !== false) {
+        const bak = await createBackup(ctx.db, ctx.pm, ctx.backupsDir, id, { label: `pre-new-world-${body.levelName.trim()}` });
+        backupId = bak.id;
+      }
+      const res = createNewWorldConfig(row.directory, row.loader, {
+        levelName: body.levelName,
+        seed: body.seed,
+        worldType: body.worldType,
+        wipeExisting: Boolean(body.wipeExisting),
+      });
+      return { ok: true, ...res, backupId };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Invalid world')) return sendError(reply, 400, 'INVALID_INPUT', msg);
+      return sendError(reply, 500, 'NEW_WORLD_FAILED', msg);
+    }
+  });
+
+  app.post('/api/v1/servers/:id/world/upload', { bodyLimit: 100 * 1024 * 1024 }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    if (row.state !== 'stopped' && row.state !== 'crashed') {
+      return sendError(reply, 409, 'SERVER_RUNNING', 'Stop the server before uploading a world archive');
+    }
+    const body = (req.body ?? {}) as {
+      filename?: string;
+      contentBase64?: string;
+      replaceExisting?: boolean;
+    };
+    if (!body.filename || !body.contentBase64) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'filename and contentBase64 are required');
+    }
+    try {
+      const result = extractWorldZip(
+        row.directory,
+        row.loader,
+        body.filename,
+        body.contentBase64,
+        Boolean(body.replaceExisting),
+      );
+      return reply.code(201).send({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('already exists')) return sendError(reply, 409, 'WORLD_EXISTS', msg);
+      if (msg.includes('Zip-slip') || msg.includes('level.dat') || msg.includes('.zip') || msg.includes('Invalid')) {
+        return sendError(reply, 400, 'INVALID_ARCHIVE', msg);
+      }
+      return sendError(reply, 500, 'WORLD_UPLOAD_FAILED', msg);
+    }
+  });
+
+  app.get('/api/v1/servers/:id/world/gamerules', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    return {
+      running: row.state === 'running',
+      gamerules: CURATED_GAMERULES,
+    };
+  });
+
+  app.post('/api/v1/servers/:id/world/gamerules', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    if (row.state !== 'running') {
+      return sendError(reply, 409, 'SERVER_NOT_RUNNING', 'Server must be running to apply gamerules');
+    }
+    const body = (req.body ?? {}) as { name?: string; value?: unknown };
+    const check = validateGameruleInput(body.name ?? '', body.value);
+    if (!check.ok) {
+      return sendError(reply, 400, 'INVALID_GAMERULE', check.message);
+    }
+    const res = ctx.pm.sendCommand(id, `gamerule ${check.name} ${check.formattedValue}`);
+    if (!res.ok) {
+      return sendError(reply, 409, 'SERVER_NOT_RUNNING', res.error ?? 'Server not running');
+    }
+    return { ok: true, name: check.name, value: check.formattedValue };
+  });
+
+  app.post('/api/v1/servers/:id/world/datapacks', { bodyLimit: 32 * 1024 * 1024 }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const body = (req.body ?? {}) as { filename?: string; contentBase64?: string };
+    if (!body.filename || !body.contentBase64) {
+      return sendError(reply, 400, 'INVALID_INPUT', 'filename and contentBase64 are required');
+    }
+    try {
+      const entry = uploadDatapackZip(row.directory, body.filename, body.contentBase64);
+      return reply.code(201).send(entry);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Zip-slip') || msg.includes('Datapack') || msg.includes('Invalid') || msg.includes('empty')) {
+        return sendError(reply, 400, 'INVALID_DATAPACK', msg);
+      }
+      return sendError(reply, 500, 'DATAPACK_UPLOAD_FAILED', msg);
+    }
+  });
+
+  app.delete('/api/v1/servers/:id/world/datapacks/:name', async (req, reply) => {
+    const { id, name } = req.params as { id: string; name: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    try {
+      const deleted = deleteDatapackEntry(row.directory, decodeURIComponent(name));
+      if (!deleted) return sendError(reply, 404, 'DATAPACK_NOT_FOUND', 'Datapack not found');
+      return reply.code(204).send();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Invalid') || msg.includes('Unsafe')) {
+        return sendError(reply, 400, 'INVALID_INPUT', msg);
+      }
+      return sendError(reply, 500, 'DATAPACK_DELETE_FAILED', msg);
+    }
+  });
+
+  app.post('/api/v1/servers/:id/world/datapacks/reload', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    if (row.state !== 'running') {
+      return sendError(reply, 409, 'SERVER_NOT_RUNNING', 'Server must be running to reload datapacks');
+    }
+    const res = ctx.pm.sendCommand(id, 'reload');
+    if (!res.ok) {
+      return sendError(reply, 409, 'SERVER_NOT_RUNNING', res.error ?? 'Server not running');
+    }
+    return reply.code(202).send({ ok: true });
   });
 
   // --- Backups ---
@@ -1029,7 +1328,21 @@ async function main() {
   const scheduler = new CronScheduler(db, pm, backupsDir);
   scheduler.start();
 
-  const ctx: CoreContext = { dataDir, serversDir, backupsDir, config, javaRuntimes, db, pm, wsHub, wakeProxy };
+  let shutdownFn: (() => Promise<void>) | null = null;
+  const ctx: CoreContext = {
+    dataDir,
+    serversDir,
+    backupsDir,
+    config,
+    javaRuntimes,
+    db,
+    pm,
+    wsHub,
+    wakeProxy,
+    onRequestShutdown: () => {
+      if (shutdownFn) void shutdownFn();
+    },
+  };
   const localApp = buildServer(ctx, { isLocal: true });
   const socketPath = getDefaultSocketPath(dataDir);
 
@@ -1084,6 +1397,7 @@ async function main() {
     }
     process.exit(0);
   };
+  shutdownFn = shutdown;
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
