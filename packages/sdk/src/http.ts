@@ -23,6 +23,8 @@ import type {
   ServerDetail,
   ServerSummary,
   TelemetrySnapshotResponse,
+  UpdateApplyResult,
+  UpdateInfo,
 } from './types.js';
 
 export type TransportFn = (
@@ -127,6 +129,15 @@ export class TalosClient {
   }
   updateConfig(patch: Partial<CoreConfig>): Promise<CoreConfig> {
     return this.request('PATCH', '/api/v1/system/config', patch);
+  }
+  getUpdateStatus(force = false): Promise<UpdateInfo> {
+    return this.request('GET', `/api/v1/system/update${force ? '?force=1' : ''}`);
+  }
+  checkForUpdates(): Promise<UpdateInfo> {
+    return this.request('POST', '/api/v1/system/update/check');
+  }
+  applyUpdate(): Promise<UpdateApplyResult> {
+    return this.request('POST', '/api/v1/system/update/apply');
   }
   listJavaRuntimes(): Promise<{ runtimes: JavaRuntimeInfo[] }> {
     return this.request('GET', '/api/v1/system/java');

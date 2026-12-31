@@ -48,8 +48,14 @@ import {
 import { CronScheduler, type ScheduleAction } from './scheduler.js';
 import { WakeOnJoinManager } from './wakeProxy.js';
 import { startDiscoveryResponder, type DiscoveryResponder } from './discovery.js';
+import {
+  applyCoreUpdate,
+  checkForUpdates,
+  resolveCurrentVersion,
+  resolveUpdateRepo,
+} from './updater.js';
 
-export const CORE_VERSION = '0.1.0';
+export const CORE_VERSION = resolveCurrentVersion('0.1.0');
 export const API_VERSION = 'v1';
 
 interface CoreContext {
@@ -62,6 +68,7 @@ interface CoreContext {
   pm: ProcessManager;
   wsHub: WsHub;
   wakeProxy: WakeOnJoinManager;
+  onRequestShutdown?: () => void;
 }
 
 function sendError(
@@ -190,11 +197,51 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     }
     if (typeof body.serveWebUi === 'boolean') ctx.config.serveWebUi = body.serveWebUi;
     if (typeof body.upnpEnabled === 'boolean') ctx.config.upnpEnabled = body.upnpEnabled;
+    if (typeof body.autoCheckUpdates === 'boolean') ctx.config.autoCheckUpdates = body.autoCheckUpdates;
     saveConfig(ctx.dataDir, ctx.config);
     return {
       ...ctx.config,
       restartRequired: ctx.config.lanPort !== prevPort || ctx.config.lanEnabled !== prevLanEnabled,
     };
+  });
+
+  app.get('/api/v1/system/update', async (req) => {
+    const query = (req.query ?? {}) as { force?: string };
+    const force = query.force === '1' || query.force === 'true';
+    return checkForUpdates({
+      currentVersion: CORE_VERSION,
+      repo: resolveUpdateRepo(ctx.config),
+      force,
+    });
+  });
+
+  app.post('/api/v1/system/update/check', async () => {
+    return checkForUpdates({
+      currentVersion: CORE_VERSION,
+      repo: resolveUpdateRepo(ctx.config),
+      force: true,
+    });
+  });
+
+  app.post('/api/v1/system/update/apply', async (req, reply) => {
+    const auth = (req as unknown as { auth?: AuthContext }).auth;
+    if (auth && !hasRole(auth.role, 'admin')) {
+      return sendError(reply, 403, 'FORBIDDEN', 'Admin role required to apply updates');
+    }
+    try {
+      const result = await applyCoreUpdate({
+        dataDir: ctx.dataDir,
+        config: ctx.config,
+        currentVersion: CORE_VERSION,
+        onTriggerExit: ctx.onRequestShutdown,
+      });
+      if (result.status === 'refused') {
+        return sendError(reply, 409, 'DEV_MODE_REFUSED', result.message);
+      }
+      return result;
+    } catch (err) {
+      return sendError(reply, 502, 'UPDATE_FAILED', err instanceof Error ? err.message : String(err));
+    }
   });
 
   app.get('/api/v1/loaders/:loader/versions', async (req, reply) => {
@@ -1062,7 +1109,21 @@ async function main() {
   const scheduler = new CronScheduler(db, pm, backupsDir);
   scheduler.start();
 
-  const ctx: CoreContext = { dataDir, serversDir, backupsDir, config, javaRuntimes, db, pm, wsHub, wakeProxy };
+  let shutdownFn: (() => Promise<void>) | null = null;
+  const ctx: CoreContext = {
+    dataDir,
+    serversDir,
+    backupsDir,
+    config,
+    javaRuntimes,
+    db,
+    pm,
+    wsHub,
+    wakeProxy,
+    onRequestShutdown: () => {
+      if (shutdownFn) void shutdownFn();
+    },
+  };
   const localApp = buildServer(ctx, { isLocal: true });
   const socketPath = getDefaultSocketPath(dataDir);
 
@@ -1117,6 +1178,7 @@ async function main() {
     }
     process.exit(0);
   };
+  shutdownFn = shutdown;
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

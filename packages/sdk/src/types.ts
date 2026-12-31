@@ -63,7 +63,46 @@ export interface CoreConfig {
   lanPort: number;
   serveWebUi: boolean;
   upnpEnabled: boolean;
+  autoCheckUpdates?: boolean;
+  updateRepo?: string;
   restartRequired?: boolean;
+}
+
+export type UpdateStatus = 'up-to-date' | 'update-available' | 'no-releases' | 'error';
+
+export interface UpdateAsset {
+  name: string;
+  url: string;
+  size: number;
+  contentType?: string;
+  kind?: 'core' | 'desktop' | 'checksums' | 'other';
+}
+
+export interface UpdateInfo {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseName?: string;
+  releaseUrl?: string;
+  notes?: string;
+  publishedAt?: string;
+  assets: UpdateAsset[];
+  matchedCoreAsset?: UpdateAsset | null;
+  matchedDesktopAsset?: UpdateAsset | null;
+  checksumAsset?: UpdateAsset | null;
+  isDevMode: boolean;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface UpdateApplyResult {
+  ok: boolean;
+  status: 'restarting' | 'up-to-date' | 'no-releases' | 'refused';
+  message: string;
+  targetVersion?: string;
+  stagedFile?: string;
+  sha256Verified?: boolean;
+  scriptPath?: string;
 }
 
 export interface ServerSummary {

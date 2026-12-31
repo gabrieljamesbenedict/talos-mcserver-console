@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('talosDesktop', {
   openExternal: (url: string) => ipcRenderer.invoke('talos:openExternal', url),
   openPath: (dirPath: string) => ipcRenderer.invoke('talos:openPath', dirPath),
   discoverCores: (timeoutMs?: number) => ipcRenderer.invoke('talos:discoverCores', timeoutMs),
+  checkDesktopUpdate: () => ipcRenderer.invoke('talos:check-desktop-update'),
+  installDesktopUpdate: () => ipcRenderer.invoke('talos:install-desktop-update'),
   wsConnect: () => ipcRenderer.send('talos:wsConnect'),
   wsSend: (msg: Record<string, unknown>) => ipcRenderer.send('talos:wsSend', msg),
   wsDisconnect: () => ipcRenderer.send('talos:wsDisconnect'),
