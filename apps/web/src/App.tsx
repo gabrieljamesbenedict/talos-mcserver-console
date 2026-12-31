@@ -1697,9 +1697,9 @@ function Shell({ children }: { children: React.ReactNode }) {
               >
                 Dashboard
               </Link>
+              <Link className={isActive(`/servers/${currentServerId}/resources`)} to={`/servers/${currentServerId}/resources`}>Resources</Link>
               <Link className={isActive(`/servers/${currentServerId}/console`)} to={`/servers/${currentServerId}/console`}>Console</Link>
               <Link className={isActive(`/servers/${currentServerId}/players`)} to={`/servers/${currentServerId}/players`}>Players</Link>
-              <Link className={isActive(`/servers/${currentServerId}/resources`)} to={`/servers/${currentServerId}/resources`}>Resources</Link>
               {contentLabel && (
                 <Link className={isActive(`/servers/${currentServerId}/mods`)} to={`/servers/${currentServerId}/mods`}>{contentLabel}</Link>
               )}
