@@ -597,6 +597,11 @@ function ServerWorkspace() {
   const { toast } = useToast();
   const [server, setServer] = useState<ServerDetail | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
+  const [telemetryHistory, setTelemetryHistory] = useState<{
+    cpu: number[];
+    ram: number[];
+    gpu: number[];
+  }>({ cpu: [], ram: [], gpu: [] });
   const validTabs = ['dashboard', 'console', 'players', 'resources', 'mods', 'files', 'backups', 'schedules', 'settings'] as const;
   type TabName = (typeof validTabs)[number];
   const tab: TabName = validTabs.includes((rawTab ?? 'dashboard') as TabName)
@@ -645,6 +650,7 @@ function ServerWorkspace() {
   useEffect(() => {
     setServer(null);
     setTelemetry(null);
+    setTelemetryHistory({ cpu: [], ram: [], gpu: [] });
     setLogs([]);
     setBackups([]);
     setMods([]);
@@ -671,7 +677,23 @@ function ServerWorkspace() {
         }
       } else if (msg.type === 'telemetry.tick') {
         const payload = msg.payload as TelemetryPayload | undefined;
-        if (payload) setTelemetry(payload);
+        if (payload) {
+          setTelemetry(payload);
+          setTelemetryHistory((prev) => ({
+            cpu:
+              payload.cpuPercent != null && Number.isFinite(payload.cpuPercent)
+                ? [...prev.cpu.slice(-119), payload.cpuPercent]
+                : prev.cpu,
+            ram:
+              payload.ramUsedMb != null && Number.isFinite(payload.ramUsedMb)
+                ? [...prev.ram.slice(-119), payload.ramUsedMb]
+                : prev.ram,
+            gpu:
+              payload.gpuPercent != null && Number.isFinite(payload.gpuPercent)
+                ? [...prev.gpu.slice(-119), payload.gpuPercent]
+                : prev.gpu,
+          }));
+        }
       } else if (msg.type === 'server.state') {
         const payload = msg.payload as ServerStatePayload | undefined;
         const nextState = payload?.state;
@@ -680,6 +702,7 @@ function ServerWorkspace() {
           updateServerState(id, nextState);
           if (nextState === 'stopped' || nextState === 'crashed' || nextState === 'downloading') {
             setTelemetry(null);
+            setTelemetryHistory({ cpu: [], ram: [], gpu: [] });
           }
           if (payload?.reason === 'install_complete') {
             toast('Server loader installed and ready', 'success');
@@ -873,6 +896,7 @@ function ServerWorkspace() {
         <ResourcesPanel
           server={server}
           telemetry={telemetry}
+          history={telemetryHistory}
           onOpenFiles={() => navigate(`/servers/${id}/files`)}
         />
       )}
