@@ -16,6 +16,7 @@
     "dev:web": "npm run dev --workspace=@talos/web",
     "build": "npm run build --workspaces --if-present",
     "cli": "npm run start --workspace=@talos/cli --",
+    "test": "npm test --workspace=@talos/core",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "repository": {
