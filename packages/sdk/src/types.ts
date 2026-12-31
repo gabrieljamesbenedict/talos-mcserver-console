@@ -200,6 +200,19 @@ export interface ScheduleRecord {
   created_at: string;
 }
 
+export interface StorageBreakdown {
+  totalMb: number;
+  worldMb: number;
+  addonsMb: number;
+  backupsMb: number;
+  hostFreeMb: number | null;
+}
+
+export interface TelemetryHostInfo {
+  cpuCores: number;
+  totalRamMb: number;
+}
+
 export interface TelemetryPayload {
   cpuPercent: number | null;
   ramUsedMb: number | null;
@@ -210,6 +223,18 @@ export interface TelemetryPayload {
   playersOnline: number;
   playersMax: number;
   tps: number | null;
+  mspt?: number | null;
+  pid?: number | null;
+  storage?: StorageBreakdown | null;
+  host?: TelemetryHostInfo;
+}
+
+export interface TelemetrySnapshotResponse {
+  latest: TelemetryPayload | null;
+  history: TelemetryPayload[];
+  host: TelemetryHostInfo;
+  pid: number | null;
+  storage: StorageBreakdown | null;
 }
 
 export interface ConsoleLinePayload {

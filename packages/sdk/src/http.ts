@@ -22,6 +22,7 @@ import type {
   ScheduleRecord,
   ServerDetail,
   ServerSummary,
+  TelemetrySnapshotResponse,
 } from './types.js';
 
 export type TransportFn = (
@@ -227,6 +228,9 @@ export class TalosClient {
   }
   getActivity(id: string): Promise<{ events: ActivityEvent[] }> {
     return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/activity`);
+  }
+  getTelemetry(id: string): Promise<TelemetrySnapshotResponse> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/telemetry`);
   }
 
   // Backups
