@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -12,6 +13,19 @@ interface CpuSample {
 
 const prevCpuSamples = new Map<number, CpuSample>();
 const diskCache = new Map<string, { diskMb: number; expiresAt: number }>();
+
+export function normalizeCpuPercent(
+  deltaCpuSec: number,
+  elapsedSec: number,
+  coreCount = os.cpus().length,
+): number {
+  if (!Number.isFinite(deltaCpuSec) || !Number.isFinite(elapsedSec) || elapsedSec <= 0) {
+    return 0;
+  }
+  const cores = Math.max(1, coreCount || 1);
+  const raw = (deltaCpuSec / (elapsedSec * cores)) * 100;
+  return Math.min(100, Math.max(0, Math.round(raw * 10) / 10));
+}
 
 export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number | null; cpuPercent: number | null }> {
   try {
@@ -53,9 +67,13 @@ export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number 
     } else {
       const { stdout } = await execFileAsync('ps', ['-o', 'rss=,pcpu=', '-p', String(pid)], { timeout: 2500 });
       const [rssKb, pcpu] = stdout.trim().split(/\s+/);
+      const cores = Math.max(1, os.cpus().length || 1);
+      const normalized = pcpu
+        ? Math.min(100, Math.max(0, Math.round((Number(pcpu) / cores) * 10) / 10))
+        : null;
       return {
         ramUsedMb: rssKb ? Math.round(Number(rssKb) / 1024) : null,
-        cpuPercent: pcpu ? Math.round(Number(pcpu) * 10) / 10 : null,
+        cpuPercent: normalized,
       };
     }
 
@@ -67,7 +85,7 @@ export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number 
     if (prev && now > prev.wallMs && Number.isFinite(cpuTimeSec)) {
       const elapsedSec = (now - prev.wallMs) / 1000;
       const deltaCpu = cpuTimeSec - prev.cpuTimeSec;
-      cpuPercent = Math.max(0, Math.round((deltaCpu / elapsedSec) * 1000) / 10);
+      cpuPercent = normalizeCpuPercent(deltaCpu, elapsedSec);
     }
 
     return {
