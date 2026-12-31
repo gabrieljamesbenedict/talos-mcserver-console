@@ -31,6 +31,7 @@ import { CreateServerPanel } from './components/CreateServerPanel';
 import { DashboardPanel } from './components/DashboardPanel';
 import { SchedulesPanel } from './components/SchedulesPanel';
 import { ResourcesPanel } from './components/ResourcesPanel';
+import { UpdatesPanel } from './components/UpdatesPanel';
 
 function isLocalCoreUrl(url: string): boolean {
   try {
@@ -1562,6 +1563,8 @@ function SettingsPage() {
           </div>
         </div>
       )}
+
+      <UpdatesPanel config={config} onPatchConfig={patchConfig} />
 
       <div className="section-block">
         <h2 className="section-heading">Pair New Device</h2>
