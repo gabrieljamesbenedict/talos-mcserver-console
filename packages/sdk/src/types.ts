@@ -204,6 +204,7 @@ export interface TelemetryPayload {
   cpuPercent: number | null;
   ramUsedMb: number | null;
   ramMaxMb: number | null;
+  gpuPercent?: number | null;
   diskMb: number | null;
   uptimeSec: number | null;
   playersOnline: number;
