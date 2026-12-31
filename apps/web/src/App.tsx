@@ -1719,7 +1719,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, lineHeight: 1 }}>
             <svg
               viewBox="0 0 32 32"
               width="18"
@@ -1730,7 +1730,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               <polygon points="10.5,2 21.5,2 30,10.5 30,21.5 21.5,30 10.5,30 2,21.5 2,10.5" fill="var(--accent)" />
               <path d="M8.5 10h15v4H18v10.5h-4V14H8.5z" fill="var(--bg-base, #141210)" />
             </svg>
-            <span>TALOS</span>
+            <span style={{ display: 'block', lineHeight: 1, marginTop: 1 }}>TALOS</span>
           </span>
           <button
             type="button"
