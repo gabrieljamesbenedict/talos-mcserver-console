@@ -16,7 +16,7 @@ import { discoverJavaRuntimes, type JavaRuntime } from './java.js';
 import { ProcessManager, type ServerRow } from './processManager.js';
 import { addPlayerEntry, getPlayerLists, removePlayerEntry, type PlayerListName } from './players.js';
 import { readServerProperties, writeServerProperties, type PropertyValue } from './properties.js';
-import { startTelemetrySampler } from './telemetry.js';
+import { getTelemetrySnapshot, startTelemetrySampler } from './telemetry.js';
 import {
   authenticateToken,
   claimPairingPin,
@@ -655,6 +655,39 @@ export function buildServer(ctx: CoreContext, options: { isLocal: boolean }) {
     const row = ctx.pm.getServer(id);
     if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
     return { events: ctx.pm.getActivity(id, 100) };
+  });
+
+  app.get('/api/v1/servers/:id/telemetry', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = ctx.pm.getServer(id);
+    if (!row) return sendError(reply, 404, 'SERVER_NOT_FOUND', 'Server not found');
+    const snap = await getTelemetrySnapshot(id, row, ctx.pm);
+    if ((req as unknown as { auth?: AuthContext }).auth?.role === 'player') {
+      return {
+        latest: snap.latest
+          ? {
+              cpuPercent: null,
+              ramUsedMb: null,
+              ramMaxMb: null,
+              gpuPercent: null,
+              diskMb: null,
+              uptimeSec: null,
+              playersOnline: snap.latest.playersOnline,
+              playersMax: snap.latest.playersMax,
+              tps: null,
+              mspt: null,
+              pid: null,
+              storage: null,
+              host: snap.host,
+            }
+          : null,
+        history: [],
+        host: snap.host,
+        pid: null,
+        storage: null,
+      };
+    }
+    return snap;
   });
 
   app.put('/api/v1/servers/:id/file', async (req, reply) => {

@@ -11,8 +11,17 @@ interface CpuSample {
   wallMs: number;
 }
 
+export interface StorageBreakdown {
+  totalMb: number;
+  worldMb: number;
+  addonsMb: number;
+  backupsMb: number;
+  hostFreeMb: number | null;
+}
+
 const prevCpuSamples = new Map<number, CpuSample>();
 const diskCache = new Map<string, { diskMb: number; expiresAt: number }>();
+const storageCache = new Map<string, { data: StorageBreakdown; expiresAt: number }>();
 const gpuCache = new Map<number, { gpuPercent: number | null; expiresAt: number }>();
 const gpuInFlight = new Set<number>();
 
@@ -168,14 +177,71 @@ async function computeDirSizeBytes(dir: string): Promise<number> {
 }
 
 export async function getCachedDiskMb(dir: string, ttlMs = 30_000): Promise<number | null> {
+  const breakdown = await getCachedStorageBreakdown(dir, ttlMs);
+  return breakdown ? breakdown.totalMb : null;
+}
+
+export async function getCachedStorageBreakdown(dir: string, ttlMs = 30_000): Promise<StorageBreakdown | null> {
   const now = Date.now();
-  const cached = diskCache.get(dir);
+  const cached = storageCache.get(dir);
   if (cached && cached.expiresAt > now) {
-    return cached.diskMb;
+    return cached.data;
   }
   if (!fs.existsSync(dir)) return null;
-  const bytes = await computeDirSizeBytes(dir);
-  const diskMb = Math.round(bytes / 1024 / 1024);
-  diskCache.set(dir, { diskMb, expiresAt: now + ttlMs });
-  return diskMb;
+
+  let totalBytes = 0;
+  let worldBytes = 0;
+  let addonsBytes = 0;
+  let backupsBytes = 0;
+
+  try {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const size = await computeDirSizeBytes(full);
+        totalBytes += size;
+        const lower = entry.name.toLowerCase();
+        if (lower === 'world' || lower.startsWith('world_')) {
+          worldBytes += size;
+        } else if (lower === 'plugins' || lower === 'mods') {
+          addonsBytes += size;
+        } else if (lower === 'backups') {
+          backupsBytes += size;
+        }
+      } else if (entry.isFile()) {
+        try {
+          const st = await fs.promises.stat(full);
+          totalBytes += st.size;
+        } catch {
+          // ignore transient files
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  let hostFreeMb: number | null = null;
+  try {
+    const sfs = await fs.promises.statfs(dir);
+    const freeBytes = Number(sfs.bavail) * Number(sfs.bsize);
+    if (Number.isFinite(freeBytes) && freeBytes >= 0) {
+      hostFreeMb = Math.round(freeBytes / 1024 / 1024);
+    }
+  } catch {
+    hostFreeMb = null;
+  }
+
+  const toMb = (b: number) => Math.round((b / 1024 / 1024) * 10) / 10;
+  const data: StorageBreakdown = {
+    totalMb: toMb(totalBytes),
+    worldMb: toMb(worldBytes),
+    addonsMb: toMb(addonsBytes),
+    backupsMb: toMb(backupsBytes),
+    hostFreeMb,
+  };
+  storageCache.set(dir, { data, expiresAt: now + ttlMs });
+  diskCache.set(dir, { diskMb: data.totalMb, expiresAt: now + ttlMs });
+  return data;
 }

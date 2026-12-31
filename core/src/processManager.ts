@@ -64,6 +64,8 @@ interface ServerRuntime {
   stoppingIntentionally: boolean;
   startedAt: number | null;
   playersOnline: Set<string>;
+  tps: number | null;
+  mspt: number | null;
   restartTimestamps: number[];
   saveWaiters: Array<() => void>;
 }
@@ -176,6 +178,8 @@ export class ProcessManager {
         stoppingIntentionally: false,
         startedAt: null,
         playersOnline: new Set(),
+        tps: null,
+        mspt: null,
         restartTimestamps: [],
         saveWaiters: [],
       };
@@ -230,6 +234,14 @@ export class ProcessManager {
     return Array.from(this.getRuntime(serverId).playersOnline);
   }
 
+  getTps(serverId: string): number | null {
+    return this.getRuntime(serverId).tps;
+  }
+
+  getMspt(serverId: string): number | null {
+    return this.getRuntime(serverId).mspt;
+  }
+
   private setState(serverId: string, nextState: ServerState, reason?: string | null, exitCode?: number | null): void {
     const row = this.getServer(serverId);
     if (!row) return;
@@ -267,6 +279,20 @@ export class ProcessManager {
 
     const bodyMatch = cleanText.match(/\]:\s*(.+)$/);
     const body = bodyMatch ? bodyMatch[1].trim() : '';
+
+    // Passive TPS / MSPT log matchers (zero console spam)
+    if (body) {
+      const paperTpsMatch = body.match(/TPS from last 1m, 5m, 15m:\s*\*?([\d.]+)/i);
+      if (paperTpsMatch) {
+        const val = Number(paperTpsMatch[1]);
+        if (Number.isFinite(val)) rt.tps = Math.min(20, Math.max(0, Math.round(val * 10) / 10));
+      }
+      const msptMatch = body.match(/(?:Average tick time|Tick time|MSPT)[^0-9]*([\d.]+)\s*ms/i);
+      if (msptMatch) {
+        const val = Number(msptMatch[1]);
+        if (Number.isFinite(val) && val >= 0) rt.mspt = Math.round(val * 10) / 10;
+      }
+    }
 
     const joinMatch = body.match(/^([A-Za-z0-9_]{1,16}) joined the game$/);
     if (joinMatch) {
@@ -414,6 +440,8 @@ export class ProcessManager {
 
         rt.stoppingIntentionally = false;
         rt.playersOnline.clear();
+        rt.tps = null;
+        rt.mspt = null;
         rt.startedAt = Date.now();
         this.setState(serverId, 'starting', 'power_start');
 
@@ -433,6 +461,8 @@ export class ProcessManager {
           rt.proc = null;
           rt.startedAt = null;
           rt.playersOnline.clear();
+        rt.tps = null;
+        rt.mspt = null;
           const exitCode = code ?? 0;
 
           if (rt.stoppingIntentionally || exitCode === 0) {
