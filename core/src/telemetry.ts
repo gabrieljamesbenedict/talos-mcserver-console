@@ -28,7 +28,7 @@ export function startTelemetrySampler(
   db: DatabaseSync,
   pm: ProcessManager,
   wsHub: WsHub,
-  intervalMs = 1000,
+  intervalMs = process.platform === 'win32' ? 2000 : 1000,
 ): NodeJS.Timeout {
   let running = false;
   const timer = setInterval(() => {

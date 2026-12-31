@@ -26,12 +26,14 @@ export async function getProcessStats(pid: number): Promise<{ ramUsedMb: number 
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          `$p = Get-Process -Id ${pid} -ErrorAction Stop; "$($p.WorkingSet64),$($p.TotalProcessorTime.TotalSeconds)"`,
+          `$p = Get-Process -Id ${pid} -ErrorAction Stop; "$($p.PrivateMemorySize64),$($p.WorkingSet64),$($p.TotalProcessorTime.TotalSeconds)"`,
         ],
-        { timeout: 2500 },
+        { timeout: 4000 },
       );
-      const [rssStr, cpuStr] = stdout.trim().split(',');
-      rssBytes = Number(rssStr);
+      const [privStr, wsStr, cpuStr] = stdout.trim().split(',');
+      const privBytes = Number(privStr);
+      const wsBytes = Number(wsStr);
+      rssBytes = Number.isFinite(privBytes) && privBytes > 0 ? privBytes : wsBytes;
       cpuTimeSec = Number(cpuStr);
     } else if (process.platform === 'linux') {
       const status = await fs.promises.readFile(`/proc/${pid}/status`, 'utf8');
