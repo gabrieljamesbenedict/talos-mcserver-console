@@ -290,3 +290,45 @@ export interface WsMessage {
   payload?: unknown;
   [key: string]: unknown;
 }
+
+export type WorldDimensionId = 'overworld' | 'nether' | 'end';
+
+export interface WorldDimension {
+  id: WorldDimensionId;
+  label: string;
+  path: string;
+  exists: boolean;
+  sizeBytes: number;
+  updatedAt: string | null;
+}
+
+export interface DatapackEntry {
+  name: string;
+  type: 'zip' | 'dir';
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface WorldInfo {
+  levelName: string;
+  seed: string;
+  worldType: string;
+  totalSizeBytes: number;
+  dimensions: WorldDimension[];
+  datapacks: DatapackEntry[];
+}
+
+export type GameruleCategory = 'World' | 'Gameplay' | 'Mobs' | 'Drops' | 'Players';
+
+export interface GameruleDef {
+  name: string;
+  category: GameruleCategory;
+  type: 'boolean' | 'integer';
+  defaultValue: boolean | number;
+  description: string;
+}
+
+export interface GamerulesResponse {
+  running: boolean;
+  gamerules: GameruleDef[];
+}

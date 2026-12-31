@@ -4,9 +4,11 @@ import type {
   CoreConfig,
   CoreInfo,
   CreateServerInput,
+  DatapackEntry,
   DeviceRecord,
   DirectoryListing,
   FileEntry,
+  GamerulesResponse,
   ImportServerInput,
   InstalledModEntry,
   JavaRuntimeInfo,
@@ -23,6 +25,8 @@ import type {
   ServerDetail,
   ServerSummary,
   TelemetrySnapshotResponse,
+  WorldDimensionId,
+  WorldInfo,
 } from './types.js';
 
 export type TransportFn = (
@@ -231,6 +235,52 @@ export class TalosClient {
   }
   getTelemetry(id: string): Promise<TelemetrySnapshotResponse> {
     return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/telemetry`);
+  }
+
+  // World Management
+  getWorld(id: string): Promise<WorldInfo> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/world`);
+  }
+  resetDimension(
+    id: string,
+    dim: WorldDimensionId,
+    opts?: { backup?: boolean },
+  ): Promise<{ ok: boolean; dim: WorldDimensionId; deletedPath: string | null; backupId: string | null }> {
+    return this.request(
+      'POST',
+      `/api/v1/servers/${encodeURIComponent(id)}/world/dimensions/${encodeURIComponent(dim)}/reset`,
+      { backup: opts?.backup ?? true },
+    );
+  }
+  getDimensionDownloadUrl(id: string, dim: WorldDimensionId): string {
+    return `${this.baseUrl}/api/v1/servers/${encodeURIComponent(id)}/world/dimensions/${encodeURIComponent(dim)}/download`;
+  }
+  createNewWorld(
+    id: string,
+    input: { levelName: string; seed?: string; worldType?: string; wipeExisting?: boolean; backup?: boolean },
+  ): Promise<{ ok: boolean; levelName: string; wipedPaths: string[]; backupId: string | null }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/world/new`, input);
+  }
+  uploadWorldZip(
+    id: string,
+    input: { filename: string; contentBase64: string; replaceExisting?: boolean },
+  ): Promise<{ ok: boolean; levelName: string; extractedFiles: number }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/world/upload`, input);
+  }
+  getGamerules(id: string): Promise<GamerulesResponse> {
+    return this.request('GET', `/api/v1/servers/${encodeURIComponent(id)}/world/gamerules`);
+  }
+  setGamerule(id: string, name: string, value: boolean | number | string): Promise<{ ok: boolean; name: string; value: string }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/world/gamerules`, { name, value });
+  }
+  uploadDatapack(id: string, input: { filename: string; contentBase64: string }): Promise<DatapackEntry> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/world/datapacks`, input);
+  }
+  deleteDatapack(id: string, name: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/servers/${encodeURIComponent(id)}/world/datapacks/${encodeURIComponent(name)}`);
+  }
+  reloadDatapacks(id: string): Promise<{ ok: boolean }> {
+    return this.request('POST', `/api/v1/servers/${encodeURIComponent(id)}/world/datapacks/reload`);
   }
 
   // Backups
