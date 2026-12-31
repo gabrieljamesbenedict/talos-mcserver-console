@@ -8,6 +8,7 @@ import { resolveJailedPath } from '../fileJail.js';
 import { ProcessManager, type ActivityEvent } from '../processManager.js';
 import { readServerProperties, writeServerProperties } from '../properties.js';
 import { matchesCron } from '../scheduler.js';
+import { normalizeCpuPercent } from '../systemStats.js';
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -129,6 +130,18 @@ describe('ProcessManager ANSI stripping & activity events', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('CPU percentage normalization', () => {
+  it('scales CPU time to total host capacity (0-100%)', () => {
+    // 2.0s of CPU time across 1.0s wall time on an 8-core host = 25% total CPU
+    assert.equal(normalizeCpuPercent(2.0, 1.0, 8), 25);
+    // Clamps to 100% max and 0% min
+    assert.equal(normalizeCpuPercent(10.0, 1.0, 8), 100);
+    assert.equal(normalizeCpuPercent(-0.5, 1.0, 8), 0);
+    // Guard against zero/invalid elapsed time
+    assert.equal(normalizeCpuPercent(1.0, 0, 8), 0);
   });
 });
 
